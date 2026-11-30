@@ -1578,18 +1578,38 @@
     }
     try {
       const idToken = await fbAuth.currentUser.getIdToken();
-      await fetch(cfg.appsScriptRelayUrl, {
+      let appCheckToken = '';
+      if (typeof firebase.appCheck === 'function' && window.APP_CHECK_CONFIG && window.APP_CHECK_CONFIG.recaptchaSiteKey) {
+        try {
+          const ac = await firebase.appCheck().getToken(false);
+          appCheckToken = (ac && ac.token) ? ac.token : '';
+        } catch (ignore) {}
+      }
+      const res = await fetch(cfg.appsScriptRelayUrl, {
         method: 'POST',
-        mode: 'no-cors',
+        redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           to,
           subject,
           html: htmlBody,
           text: textBody,
-          idToken
+          idToken,
+          appCheckToken
         })
       });
+      const rawText = await res.text().catch(() => '');
+      let parsed = null;
+      try { parsed = rawText ? JSON.parse(rawText) : null; } catch (ignore) {}
+      if (!res.ok) {
+        return { ok: false, error: (parsed && parsed.error) || ('Mail relay HTTP ' + res.status) };
+      }
+      if (parsed && parsed.ok === false) {
+        return { ok: false, error: parsed.error || 'Mail relay rejected request.' };
+      }
+      if (!parsed) {
+        return { ok: false, error: 'Mail relay returned non-JSON response (verify Apps Script Access: Anyone & Execute as: Me).' };
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e && e.message ? e.message : 'Mail relay error' };
@@ -3804,6 +3824,9 @@
       const access = await tmAccess_(user);
       if (!access.admin) throw new Error('Administrator access is required.');
       if (!tmIsEmail_(user.Email)) throw new Error('Your admin account has no valid email address.');
+      if (/@[^@]+\.(local|internal)$/i.test(String(user.Email).trim())) {
+        throw new Error(`Your admin email (${user.Email}) is a placeholder address. Update it to a real email in Admin -> People first.`);
+      }
       const cfg = await tmConfig_();
       const html = tmMailShell_(cfg, '<p><b>Result:</b> Firebase + Apps Script email relay is working.</p>', 'This is a test email from Task Management.');
       const res = await tmSendEmail_(user.Email, 'Test mail from ' + (cfg.APP_NAME || 'Task Management'), html, 'Test mail from Task Management.');
@@ -5018,10 +5041,27 @@
       const counts = {};
 
       for (const c of cols) {
-        const snap = await db.collection(c).get();
-        payload.collections[c] = {};
-        snap.forEach(d => { payload.collections[c][d.id] = tmSerializeVal_(d.data()); });
-        counts[c] = snap.size;
+        try {
+          const snap = await db.collection(c).get();
+          payload.collections[c] = {};
+          snap.forEach(d => { payload.collections[c][d.id] = tmSerializeVal_(d.data()); });
+          counts[c] = snap.size;
+        } catch (err) {
+          if (c === 'authLookup' && payload.collections.employees) {
+            const derived = {};
+            Object.keys(payload.collections.employees).forEach(code => {
+              const e = payload.collections.employees[code] || {};
+              derived[code] = {
+                email: authEmailFor_(code, e.AuthEmail || e.Email),
+                migrated: !!e.AuthUid
+              };
+            });
+            payload.collections[c] = derived;
+            counts[c] = Object.keys(derived).length;
+          } else {
+            throw err;
+          }
+        }
       }
 
       const now = new Date();
