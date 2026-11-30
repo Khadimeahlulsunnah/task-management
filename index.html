@@ -2950,7 +2950,6 @@ function newTask(presetDue) {
   h`<button class="btn" data-act="closedrawer">Cancel</button><button class="btn primary" data-act="submitform" data-f="newForm" data-busy="Creating">Create Task</button>`);
 
   paintDraft();
-  paintNewChecks();
   paintAssignees();
   loadTemplates();
 }
@@ -3187,14 +3186,18 @@ function paintDraftPreview() {
 }
 
 /* ---- task templates (New task form) ---- */
-const TPL = { list: null };
+const TPL = { list: null, seq: 0 };
 
 async function loadTemplates() {
+  const seq = ++TPL.seq;
   TPL.list = null;
+  paintTemplates();
   try {
     const r = await api('apiTaskTemplates', S.token);
+    if (seq !== TPL.seq) return;
     TPL.list = r.templates || [];
   } catch (e) {
+    if (seq !== TPL.seq) return;
     TPL.list = [];
     if (!e.auth) toast('Templates could not be loaded. You can still type tasks.', true);
   }
