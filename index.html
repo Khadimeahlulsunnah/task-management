@@ -765,9 +765,10 @@ button,input,select,textarea{-webkit-tap-highlight-color:transparent}
 .ic-inline{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:none}
 </style>
 <!-- Firebase SDKs (Compat v10 for direct browser usage without build tools) -->
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" integrity="sha384-sEVIly94UBRLKWdkYoPpSG7GD/e79YHMrxVyZaOk712Ga7+EAw6w1EFi+xBzBdd+" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js" integrity="sha384-EkqK+ezBWJuvO3hfrSx2iVqr3YQbhmnzn8kPhOpBZ+0GMVU5oGSgptwIu8D84HjE" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js" integrity="sha384-M481iNZJtbpypKgvlvZ+78Giq0BsewFLk5r2k+MOcGXlwKCc27DQRZ+WCV/zpmpC" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check-compat.js" integrity="sha384-E3vxFxXu8FhW5kvqdQJ5Yf8ugrV7iCJP8jgnItRH2Rk8Q08cJzJGTi/oMC3FEp3j" crossorigin="anonymous"></script>
 
 <!-- Firebase Config, Encryption Vault & Backend Adapter -->
 <script src="firebase-config.js"></script>
@@ -3475,7 +3476,9 @@ async function adminOverview() {
       <button class="btn" data-act="runmail" data-busy="Sending">Run queued and reminder mail</button>
       <button class="btn" data-act="retryquota" data-busy="Queuing">Queue quota-blocked mail for tomorrow</button>
       <button class="btn" data-act="testmail" data-busy="Sending">Send a test mail to me</button>
-      <button class="btn" data-act="backupnow" data-busy="Backing up">Run backup now</button>
+      <button class="btn" data-act="backupnow" data-busy="Backing up">Download backup (.json)</button>
+      <button class="btn" data-act="restoreprompt" data-busy="Restoring">Restore backup (.json)</button>
+      <input id="bk-file" type="file" accept=".json,application/json" hidden>
       <button class="btn" data-act="archivenow" data-busy="Archiving">Archive completed tasks</button></div>
       <p class="muted" style="margin-top:10px;font-size:.85rem">Last backup: <b>${r.lastBackup || 'Never'}</b> &nbsp;·&nbsp; Last archived: <b>${r.lastArchive || 'Never'}</b></p></div>
     <div class="panel" style="margin:0"><h3>Firebase &amp; App Links</h3><p style="margin:4px 0"><a href="${r.urls.system}" target="_blank" rel="noopener">Open Firebase Firestore Database</a></p><p style="margin:4px 0"><a href="${r.urls.dashboard}" target="_blank" rel="noopener">Open Firebase Authentication</a></p>${r.urls.app && h`<p style="margin:4px 0" class="muted">App link: ${r.urls.app}</p>`}<p class="muted" style="margin-top:8px">Version ${r.version}</p></div>
@@ -3564,7 +3567,7 @@ function openPerson(code) {
       <div class="field"><span>Assign Nazim</span>${pickerH('mgr', src, p.Nazim, 'Type a name or code')}<small class="hint">Leave empty only for top of chain.</small></div>
     </div>
     <label class="field"><span>Email</span><input id="pe-email" type="email" value="${p.Email}" required maxlength="254"></label>
-    <label class="field"><span>${isNew ? 'Password' : 'New password'} ${isNew ? '' : h`<small class="muted">(leave empty to keep current; for existing users use reset email below)</small>`}</span><div class="actions" style="flex-wrap:nowrap"><input id="pe-pw" type="text" autocomplete="off" ${isNew ? 'required' : ''} maxlength="100" style="flex:1;min-height:40px;padding:8px 11px;border:1px solid var(--line2);border-radius:var(--r)"><button type="button" class="btn" data-act="genpw">Generate</button>${!isNew ? h`<button type="button" class="btn" data-act="sendpwreset" data-c="${p.EmpCode}" data-busy="Sending">Send Reset Email</button>` : ''}</div><small class="hint">${isNew ? 'Initial password (min 6 characters) takes effect immediately.' : 'Existing users reset forgotten passwords via a secure email link.'}</small></label>
+    <label class="field"><span>${isNew ? 'Password' : 'New password'} ${isNew ? '' : h`<small class="muted">(leave empty to keep current; for existing users use reset email below)</small>`}</span><div class="actions" style="flex-wrap:nowrap"><input id="pe-pw" type="text" autocomplete="off" ${isNew ? 'required' : ''} maxlength="100" style="flex:1;min-height:40px;padding:8px 11px;border:1px solid var(--line2);border-radius:var(--r)"><button type="button" class="btn" data-act="genpw">Generate</button>${!isNew ? h`<button type="button" class="btn" data-act="sendpwreset" data-c="${p.EmpCode}" data-busy="Sending">Send Reset Email</button>` : ''}</div><small class="hint">${isNew ? 'Initial password (min 6 characters) takes effect immediately.' : 'Existing users reset forgotten passwords via a secure email link. Note: password-reset recovery rotates the user’s encryption key on next login; re-save or reassign open encrypted tasks if needed.'}</small></label>
     ${!isNew && h`<label class="field" style="display:flex;gap:12px;align-items:center"><span class="sw"><input id="pe-active" type="checkbox" ${p.Active === 'Y' ? 'checked' : ''}><span></span></span><span style="margin:0">Account is active</span></label>`}
     <div id="pe-err" class="notice bad" role="alert" hidden></div></form>`,
     h`${!isNew && p.EmpCode !== (S.boot && S.boot.user && S.boot.user.EmpCode) && p.EmpCode !== 'ADMIN' ? h`<button type="button" class="btn danger" style="margin-right:auto" data-act="delperson" data-c="${p.EmpCode}" data-n="${p.EmpName}" data-busy="Deleting">Delete person</button>` : ''}<button class="btn" data-act="closedrawer">Cancel</button><button class="btn primary" data-act="submitform" data-f="personForm" data-busy="Saving">${isNew ? 'Add person' : 'Save changes'}</button>`);
@@ -3802,6 +3805,8 @@ function ensureXlsxLib() {
     xlsxPromise = new Promise(resolve => {
       const s = document.createElement('script');
       s.src = XLSX_CDN;
+      s.integrity = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
+      s.crossOrigin = 'anonymous';
       s.async = true;
       const timer = setTimeout(() => resolve(!!window.XLSX), 7000);
       s.onload = () => { clearTimeout(timer); resolve(!!window.XLSX); };
@@ -4065,6 +4070,12 @@ function validateImportPreview(kind, rows) {
 
 async function handleImportFile(file) {
   if (!file) return;
+  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+    return toast('Unsupported file type. Please upload an .xlsx, .xls, or .csv file.', true);
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    return toast('Import file is too large (max 5 MB).', true);
+  }
   const kind = S.importType || 'people';
   S.importFileName = file.name;
   S.importResult = null;
@@ -4881,7 +4892,23 @@ const ACT = {
   runmail: el => busy(el, async () => { try { const r = await api('apiRunMailNow', S.token); toast(r.sent + ' emails sent, ' + r.newDigests + ' new reminders prepared.'); if (S.view === 'mail') await loadMailOverview(false); else adminOverview(); } catch (e) { if (!e.auth) toast(e.message, true); } }),
   retryquota: el => busy(el, async () => { try { const r = await api('apiRetryQueuedMailTomorrow', S.token); toast(r.message); if (S.view === 'mail') await loadMailOverview(false); else adminOverview(); } catch (e) { if (!e.auth) toast(e.message, true); } }),
   testmail: el => busy(el, async () => { try { const r = await api('apiSendTestMail', S.token); toast(r.message); if (S.view === 'mail') await loadMailOverview(false); else adminOverview(); } catch (e) { if (!e.auth) toast(e.message, true); } }),
-  backupnow: el => busy(el, async () => { try { const r = await api('apiRunBackupNow', S.token); toast('Backup created: ' + (r.name || 'Success')); adminOverview(); } catch (e) { if (!e.auth) toast(e.message, true); } }),
+  backupnow: el => busy(el, async () => {
+    try {
+      const r = await api('apiRunBackupNow', S.token);
+      if (r.backup) {
+        const blob = new Blob([JSON.stringify(r.backup, null, 2)], { type: 'application/json;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (r.name || 'TM_Firebase_Backup') + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+      const tc = (r.counts && r.counts.tasks) || 0, ec = (r.counts && r.counts.employees) || 0;
+      toast(`Backup downloaded: ${r.name || 'Success'} (${ec} people, ${tc} tasks)`);
+      adminOverview();
+    } catch (e) { if (!e.auth) toast(e.message, true); }
+  }),
+  restoreprompt: () => { const inp = $('#bk-file'); if (inp) { inp.value = ''; inp.click(); } },
   archivenow: el => busy(el, async () => { try { const r = await api('apiArchiveCompletedTasks', S.token); toast(r.message || 'Archival complete'); adminOverview(); } catch (e) { if (!e.auth) toast(e.message, true); } }),
   runtest: el => busy(el, async () => { mount($('#sys-out'), h`<div class="notice">Running checks. Please keep this page open…</div>`); try { paintTests(await api('apiRunSelfTest', S.token, !!el.dataset.full)); } catch (e) { mount($('#sys-out'), h`<div class="notice bad">${e.message}</div>`); } }),
   repair: el => busy(el, async () => { try { const r = await api('apiRepair', S.token); toast(r.repaired.length ? 'Repaired: ' + r.repaired.join('; ') : 'Nothing needed fixing.'); } catch (e) { if (!e.auth) toast(e.message, true); } }),
@@ -5028,6 +5055,26 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'imp-file' && el.files && el.files[0]) { handleImportFile(el.files[0]); return; }
+  if (el.id === 'bk-file' && el.files && el.files[0]) {
+    const file = el.files[0];
+    el.value = '';
+    if (!/\.json$/i.test(file.name)) { toast('Please select a valid .json backup file.', true); return; }
+    if (file.size > 25 * 1024 * 1024) { toast('Backup file exceeds 25 MB limit.', true); return; }
+    const btn = $('button[data-act="restoreprompt"]');
+    busy(btn, async () => {
+      try {
+        const payload = JSON.parse(await file.text());
+        const cols = payload && payload.collections ? Object.keys(payload.collections) : [];
+        const docTotal = cols.reduce((sum, c) => sum + Object.keys(payload.collections[c] || {}).length, 0);
+        if (!docTotal) throw new Error('Backup file contains no restorable documents.');
+        if (!confirm(`Restore ${docTotal} documents across ${cols.length} collections from "${file.name}" (exported ${payload.exportedAt || 'unknown'})?\n\nExisting documents with matching IDs will be overwritten.`)) return;
+        const r = await api('apiRestoreBackup', S.token, payload);
+        toast(`Restore complete: ${r.totalDocs} document(s) restored.`);
+        adminOverview();
+      } catch (err) { if (!err.auth) toast(err.message || 'Could not restore backup.', true); }
+    });
+    return;
+  }
   if (el.dataset.ch === 'peregion') {
     const reg = el.value, addBox = $('#pe-add-reg-box');
     if (addBox) addBox.hidden = reg !== '__NEW__';
