@@ -3587,6 +3587,34 @@
       return { ok: true };
     },
 
+    apiBulkDeleteTemplates: async function (token, ids) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+      const wanted = Array.isArray(ids) ? Array.from(new Set(ids.map(x => tmClip_(x, 100)).filter(Boolean))) : [];
+      if (!wanted.length || wanted.length > 200) throw new Error('Select between 1 and 200 templates.');
+
+      const existing = await tmTemplates_();
+      const byId = {};
+      existing.forEach(t => { byId[t.id] = t; });
+
+      const deletedIds = [];
+      const failed = [];
+      wanted.forEach(id => {
+        if (!byId[id]) failed.push({ id, reason: 'Template no longer exists.' });
+        else deletedIds.push(id);
+      });
+      if (!deletedIds.length) throw new Error(failed[0] ? failed[0].reason : 'No selected templates could be deleted.');
+
+      for (let i = 0; i < deletedIds.length; i += 450) {
+        const batch = db.batch();
+        deletedIds.slice(i, i + 450).forEach(id => batch.delete(db.collection('taskTemplates').doc(id)));
+        await batch.commit();
+      }
+      await tmAudit_(user.EmpCode, 'TEMPLATES_BULK_DELETE', 'taskTemplates', { count: deletedIds.length });
+      return { ok: true, deleted: deletedIds.length, deletedIds, failed };
+    },
+
     // 13. Mail, Digests, & Reminder Schedules
     apiMailStatus: async function (token) {
       await tmAuth_(token);
@@ -4213,6 +4241,99 @@
       return { ok: true, EmpCode: code, message: `${target.EmpName} (${code}) removed.` };
     },
 
+    apiBulkDeletePeople: async function (token, empCodes) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+
+      const wanted = Array.isArray(empCodes)
+        ? Array.from(new Set(empCodes.map(c => tmClip_(c, 30).toUpperCase()).filter(Boolean)))
+        : [];
+      if (!wanted.length || wanted.length > 100) throw new Error('Select between 1 and 100 people.');
+
+      const meCode = String(user.EmpCode || '').toUpperCase();
+      const hier = await tmHierarchyLive_();
+      const failed = [];
+      const preEligible = [];
+
+      wanted.forEach(code => {
+        if (code === meCode) { failed.push({ id: code, reason: 'You cannot delete your own account.' }); return; }
+        if (code === 'ADMIN') { failed.push({ id: code, reason: 'The primary ADMIN account cannot be deleted.' }); return; }
+        if (!hier.byCode[code]) { failed.push({ id: code, reason: 'Employee not found.' }); return; }
+        preEligible.push(code);
+      });
+
+      const noOpenTasks = [];
+      for (let i = 0; i < preEligible.length; i += 20) {
+        const chunk = preEligible.slice(i, i + 20);
+        const snaps = await Promise.all(chunk.map(code =>
+          db.collection('tasks')
+            .where('AssignedTo', '==', code)
+            .where('Status', 'in', ['Pending', 'In Progress'])
+            .limit(1)
+            .get()
+        ));
+        snaps.forEach((snap, idx) => {
+          const code = chunk[idx];
+          if (!snap.empty) failed.push({ id: code, reason: `${code} still has open task(s).` });
+          else noOpenTasks.push(code);
+        });
+      }
+
+      // Iteratively peel leaves so a manager + all their reports selected together delete cleanly
+      const allEmps = Object.values(hier.byCode);
+      const deletedSet = new Set();
+      let remaining = noOpenTasks.slice();
+      let progressed = true;
+      while (progressed && remaining.length) {
+        progressed = false;
+        const nextRemaining = [];
+        for (const code of remaining) {
+          const blockingReports = allEmps.filter(e => String(e.Nazim || '').toUpperCase() === code && !deletedSet.has(e.EmpCode));
+          if (!blockingReports.length) {
+            deletedSet.add(code);
+            progressed = true;
+          } else {
+            nextRemaining.push(code);
+          }
+        }
+        remaining = nextRemaining;
+      }
+      remaining.forEach(code => {
+        failed.push({ id: code, reason: `${code} still has assigned report(s) that were not deleted.` });
+      });
+
+      const deletedCodes = Array.from(deletedSet);
+      if (!deletedCodes.length) {
+        throw new Error(failed[0] ? failed[0].reason : 'No selected people could be deleted.');
+      }
+
+      const ops = [];
+      deletedCodes.forEach(code => {
+        const target = hier.byCode[code];
+        ops.push(db.collection('employees').doc(code));
+        ops.push(db.collection('authLookup').doc(code));
+        ops.push(db.collection('userKeys').doc(code));
+        if (target && target.AuthUid) ops.push(db.collection('users').doc(target.AuthUid));
+      });
+      for (let i = 0; i < ops.length; i += 450) {
+        const batch = db.batch();
+        ops.slice(i, i + 450).forEach(ref => batch.delete(ref));
+        await batch.commit();
+      }
+
+      memoClear({ clearDirIdb: true });
+      await tmRebuildDirectoryDoc_();
+      await tmAudit_(user.EmpCode, 'PEOPLE_BULK_DELETE', 'employees', { count: deletedCodes.length, codes: deletedCodes });
+      return {
+        ok: true,
+        deleted: deletedCodes.length,
+        deletedCodes,
+        failed,
+        message: `${deletedCodes.length} person(s) removed.`
+      };
+    },
+
     apiSendPasswordReset: async function (token, empCode) {
       const { user } = await tmAuth_(token);
       const access = await tmAccess_(user);
@@ -4328,6 +4449,81 @@
       return { ok: true };
     },
 
+    apiBulkDeleteRoles: async function (token, roleNames) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+
+      const wanted = Array.isArray(roleNames)
+        ? Array.from(new Set(roleNames.map(r => tmClip_(r, 80)).filter(Boolean)))
+        : [];
+      if (!wanted.length || wanted.length > 200) throw new Error('Select between 1 and 200 roles.');
+
+      const [rolesList, h] = await Promise.all([tmRolesLive_(), tmHierarchyLive_()]);
+      const byName = {};
+      rolesList.forEach(r => { byName[r.Role] = r; });
+
+      const inUse = {};
+      Object.keys(h.byCode).forEach(c => {
+        if (h.byCode[c].Active === 'Y' && h.byCode[c].Role) inUse[h.byCode[c].Role] = (inUse[h.byCode[c].Role] || 0) + 1;
+      });
+
+      const failed = [];
+      const deletedNames = [];
+      wanted.forEach(name => {
+        if (!byName[name]) { failed.push({ id: name, reason: `Role "${name}" not found.` }); return; }
+        if (name === 'Admin') { failed.push({ id: name, reason: 'The Admin role cannot be deleted.' }); return; }
+        if (inUse[name]) { failed.push({ id: name, reason: `Role "${name}" is used by ${inUse[name]} employee(s).` }); return; }
+        deletedNames.push(name);
+      });
+
+      if (!deletedNames.length) {
+        throw new Error(failed[0] ? failed[0].reason : 'No selected roles could be deleted.');
+      }
+
+      const deletedSet = new Set(deletedNames);
+      const surviving = rolesList.filter(r => !deletedSet.has(r.Role)).map(r => Object.assign({}, r));
+      const adminRoleNames = new Set(surviving.filter(r => r.Active && (r.IsAdmin || r.Role === 'Admin' || r.Role === 'System Admin')).map(r => r.Role));
+      const hasAdmin = Object.keys(h.byCode).some(c => h.byCode[c].Active === 'Y' && adminRoleNames.has(h.byCode[c].Role));
+      if (!hasAdmin) throw new Error('At least one active employee must keep an administrator role.');
+
+      const parentMap = {};
+      surviving.forEach(r => {
+        if (r.ParentRole && deletedSet.has(r.ParentRole)) r.ParentRole = '';
+        parentMap[r.Role] = r.ParentRole || '';
+      });
+      const depthOf = (name, trail = new Set()) => {
+        if (!name || trail.has(name)) return 1;
+        trail.add(name);
+        const p = parentMap[name];
+        return p ? 1 + depthOf(p, trail) : 1;
+      };
+
+      const ops = [];
+      deletedNames.forEach(name => ops.push({ type: 'del', ref: db.collection('roles').doc(name) }));
+      surviving.forEach(r => {
+        const nextLevel = r.ParentRole ? depthOf(r.Role) : 1;
+        const orig = byName[r.Role];
+        if (orig && (orig.ParentRole !== r.ParentRole || Number(orig.Level || 1) !== nextLevel)) {
+          ops.push({ type: 'set', ref: db.collection('roles').doc(r.Role), data: Object.assign({}, r, { Level: nextLevel }) });
+        }
+      });
+
+      for (let i = 0; i < ops.length; i += 450) {
+        const batch = db.batch();
+        ops.slice(i, i + 450).forEach(op => {
+          if (op.type === 'del') batch.delete(op.ref);
+          else batch.set(op.ref, op.data, { merge: true });
+        });
+        await batch.commit();
+      }
+
+      memoClear({ clearDirIdb: true });
+      await tmRebuildDirectoryDoc_();
+      await tmAudit_(user.EmpCode, 'ROLES_BULK_DELETE', 'roles', { count: deletedNames.length, roles: deletedNames });
+      return { ok: true, deleted: deletedNames.length, deletedNames, failed };
+    },
+
     // 14a. Locations Hierarchy (India -> Region -> State -> Division)
     apiAdminLocations: async function (token) {
       const { user } = await tmAuth_(token);
@@ -4368,6 +4564,108 @@
       await tmRebuildDirectoryDoc_();
       await tmAudit_(user.EmpCode, 'LOCATION_DELETE', kind + ':' + id, {});
       return { ok: true };
+    },
+
+    apiBulkDeleteLocations: async function (token, items) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+      if (!Array.isArray(items) || !items.length || items.length > 300) {
+        throw new Error('Select between 1 and 300 locations.');
+      }
+
+      const [hier, regions, states, divisions] = await Promise.all([
+        tmHierarchyLive_(),
+        tmRegionsLive_(),
+        tmStatesLive_(),
+        tmDivisionsLive_()
+      ]);
+      const emps = Object.values(hier.byCode);
+
+      const wantDivs = [];
+      const wantStates = [];
+      const wantRegions = [];
+      const seenKeys = new Set();
+      items.forEach(it => {
+        const kind = String(it && it.kind || '');
+        const id = String(it && it.id || '');
+        if (!kind || !id) return;
+        const key = kind + ':' + id;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        if (kind === 'division') wantDivs.push({ kind, id, key });
+        else if (kind === 'state') wantStates.push({ kind, id, key });
+        else if (kind === 'region') wantRegions.push({ kind, id, key });
+      });
+
+      const deletedRefs = [];
+      const deletedKeys = [];
+      const failed = [];
+      const deletedDivIds = new Set();
+      const deletedStateIds = new Set();
+
+      // 1. Divisions first
+      wantDivs.forEach(it => {
+        const dv = divisions.find(d => d.id === it.id);
+        if (!dv) { failed.push({ id: it.key, reason: 'Division not found.' }); return; }
+        if (emps.some(e => e.Region === dv.Region && e.State === dv.State && e.Division === dv.Division)) {
+          failed.push({ id: it.key, reason: `Employees are assigned to Division "${dv.Division}".` });
+          return;
+        }
+        deletedDivIds.add(dv.id);
+        deletedRefs.push(db.collection('divisions').doc(dv.id));
+        deletedKeys.push(it.key);
+      });
+
+      // 2. States next (ignoring divisions deleted above)
+      const survivingDivs = divisions.filter(d => !deletedDivIds.has(d.id));
+      wantStates.forEach(it => {
+        const st = states.find(s => s.id === it.id);
+        if (!st) { failed.push({ id: it.key, reason: 'State not found.' }); return; }
+        if (survivingDivs.some(d => d.Region === st.Region && d.State === st.State)) {
+          failed.push({ id: it.key, reason: `Remove divisions under "${st.State}" first.` });
+          return;
+        }
+        if (emps.some(e => e.Region === st.Region && e.State === st.State)) {
+          failed.push({ id: it.key, reason: `Employees are assigned to State "${st.State}".` });
+          return;
+        }
+        deletedStateIds.add(st.id);
+        deletedRefs.push(db.collection('states').doc(st.id));
+        deletedKeys.push(it.key);
+      });
+
+      // 3. Regions last (ignoring states deleted above)
+      const survivingStates = states.filter(s => !deletedStateIds.has(s.id));
+      wantRegions.forEach(it => {
+        const reg = regions.find(r => (r.id || r.Region) === it.id || r.Region === it.id);
+        if (!reg) { failed.push({ id: it.key, reason: 'Region not found.' }); return; }
+        if (survivingStates.some(s => s.Region === reg.Region)) {
+          failed.push({ id: it.key, reason: `Remove states under "${reg.Region}" first.` });
+          return;
+        }
+        if (emps.some(e => e.Region === reg.Region)) {
+          failed.push({ id: it.key, reason: `Employees are assigned to Region "${reg.Region}".` });
+          return;
+        }
+        deletedRefs.push(db.collection('regions').doc(reg.id || reg.Region));
+        deletedKeys.push(it.key);
+      });
+
+      if (!deletedRefs.length) {
+        throw new Error(failed[0] ? failed[0].reason : 'No selected locations could be deleted.');
+      }
+
+      for (let i = 0; i < deletedRefs.length; i += 450) {
+        const batch = db.batch();
+        deletedRefs.slice(i, i + 450).forEach(ref => batch.delete(ref));
+        await batch.commit();
+      }
+
+      memoClear({ clearDirIdb: true });
+      await tmRebuildDirectoryDoc_();
+      await tmAudit_(user.EmpCode, 'LOCATIONS_BULK_DELETE', 'locations', { count: deletedKeys.length });
+      return { ok: true, deleted: deletedKeys.length, deletedKeys, failed };
     },
 
     apiClearUnusedLocations: async function (token) {
