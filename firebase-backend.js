@@ -265,6 +265,14 @@
     }
     try {
       fbApp = !firebase.apps.length ? firebase.initializeApp(cfg) : firebase.app();
+      const appCheckCfg = window.APP_CHECK_CONFIG || {};
+      if (appCheckCfg.recaptchaSiteKey && typeof firebase.appCheck === 'function') {
+        const siteKey = String(appCheckCfg.recaptchaSiteKey).trim();
+        const provider = appCheckCfg.provider === 'enterprise' && firebase.appCheck.ReCaptchaEnterpriseProvider
+          ? new firebase.appCheck.ReCaptchaEnterpriseProvider(siteKey)
+          : siteKey;
+        firebase.appCheck().activate(provider, true);
+      }
       db = firebase.firestore();
       fbAuth = firebase.auth();
       isConfigured = true;
@@ -4994,13 +5002,26 @@
       const access = await tmAccess_(user);
       if (!access.admin) throw new Error('Administrator access is required.');
 
-      const cols = ['config', 'roles', 'regions', 'employees', 'tasks', 'taskTemplates', 'reminderSchedule'];
-      const payload = { exportedAt: new Date().toISOString(), projectId: window.FIREBASE_CONFIG.projectId, collections: {} };
+      const cols = [
+        'config', 'roles', 'regions', 'states', 'divisions',
+        'employees', 'users', 'authLookup', 'userKeys',
+        'tasks', 'taskHistory', 'taskTemplates', 'reminderSchedule',
+        'stats', 'taskArchive'
+      ];
+      const payload = {
+        schemaVersion: 2,
+        exportedAt: new Date().toISOString(),
+        exportedBy: user.EmpCode,
+        projectId: window.FIREBASE_CONFIG.projectId,
+        collections: {}
+      };
+      const counts = {};
 
       for (const c of cols) {
         const snap = await db.collection(c).get();
         payload.collections[c] = {};
-        snap.forEach(d => { payload.collections[c][d.id] = d.data(); });
+        snap.forEach(d => { payload.collections[c][d.id] = tmSerializeVal_(d.data()); });
+        counts[c] = snap.size;
       }
 
       const now = new Date();
@@ -5010,14 +5031,69 @@
         Name: name,
         CreatedBy: user.EmpCode,
         CreatedAt: now,
-        TaskCount: Object.keys(payload.collections.tasks || {}).length,
-        EmployeeCount: Object.keys(payload.collections.employees || {}).length
+        TaskCount: counts.tasks || 0,
+        EmployeeCount: counts.employees || 0,
+        ArchiveCount: counts.taskArchive || 0
       }).catch(() => {});
 
       await db.collection('config').doc('app_config').set({ LAST_BACKUP: stamp }, { merge: true });
       memoClear();
-      await tmAudit_(user.EmpCode, 'BACKUP_CREATED', name, { tasks: Object.keys(payload.collections.tasks || {}).length });
-      return { ok: true, name, timestamp: stamp, backup: payload };
+      await tmAudit_(user.EmpCode, 'BACKUP_CREATED', name, { tasks: counts.tasks || 0, employees: counts.employees || 0 });
+      return { ok: true, name, timestamp: stamp, counts, backup: payload };
+    },
+
+    apiRestoreBackup: async function (token, payload) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+
+      if (!payload || typeof payload !== 'object' || !payload.collections || typeof payload.collections !== 'object') {
+        throw new Error('Invalid backup file format.');
+      }
+      if (payload.projectId && window.FIREBASE_CONFIG && payload.projectId !== window.FIREBASE_CONFIG.projectId) {
+        throw new Error(`Backup belongs to project "${payload.projectId}", not "${window.FIREBASE_CONFIG.projectId}".`);
+      }
+
+      const allowedCols = [
+        'config', 'roles', 'regions', 'states', 'divisions',
+        'employees', 'users', 'authLookup', 'userKeys',
+        'tasks', 'taskHistory', 'taskTemplates', 'reminderSchedule',
+        'stats', 'taskArchive'
+      ];
+      const ops = [];
+      const restoredCounts = {};
+
+      allowedCols.forEach(col => {
+        const colMap = payload.collections[col];
+        if (!colMap || typeof colMap !== 'object' || Array.isArray(colMap)) return;
+        const docIds = Object.keys(colMap);
+        if (!docIds.length) return;
+        restoredCounts[col] = 0;
+        docIds.forEach(docId => {
+          const cleanId = String(docId || '').trim();
+          if (!cleanId || cleanId.indexOf('/') >= 0) return;
+          const docData = tmDeserializeVal_(colMap[docId]);
+          if (!docData || typeof docData !== 'object' || Array.isArray(docData)) return;
+          ops.push({ ref: db.collection(col).doc(cleanId), data: docData });
+          restoredCounts[col]++;
+        });
+      });
+
+      if (!ops.length) {
+        throw new Error('No restorable documents found in this backup file.');
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = db.batch();
+        ops.slice(i, i + 400).forEach(op => { batch.set(op.ref, op.data); });
+        await batch.commit();
+      }
+
+      memoClear({ clearDirIdb: true });
+      await idbCacheClearAll_();
+      await tmRebuildDirectoryDoc_().catch(() => {});
+      await tmAudit_(user.EmpCode, 'BACKUP_RESTORED', String(payload.exportedAt || ''), restoredCounts);
+      return { ok: true, totalDocs: ops.length, counts: restoredCounts };
     },
 
     apiRepair: async function (token) {
@@ -5129,6 +5205,13 @@
         const cfg = window.EMAIL_CONFIG || {};
         if (!cfg.appsScriptRelayUrl) return { warn: 'Apps Script Email Relay URL is not configured in firebase-config.js.' };
         return 'Relay URL configured';
+      });
+
+      await check('Setup', 'Firebase App Check', () => {
+        const cfg = window.APP_CHECK_CONFIG || {};
+        if (!cfg.recaptchaSiteKey) return { warn: 'App Check site key is not configured yet in firebase-config.js.' };
+        if (typeof firebase.appCheck !== 'function') return { warn: 'Firebase App Check SDK script is not loaded in index.html.' };
+        return 'App Check active (' + (cfg.provider === 'enterprise' ? 'Fraud Defense / reCAPTCHA Enterprise' : 'reCAPTCHA v3') + ')';
       });
 
       await check('Setup', 'Directory & Delta sync cache', async () => {
