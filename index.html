@@ -99,7 +99,7 @@ input[type=checkbox]:focus-visible{box-shadow:0 0 0 3px var(--brand-s);border-co
 .due{font-size:.86rem;color:var(--muted);min-width:96px;text-align:right}.is-over .due{color:var(--bad);font-weight:600}
 .st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.78rem;font-weight:700;white-space:nowrap}
 .st-Pending{background:#fde8e7;color:#b42318}.st-InProgress{background:var(--info-s);color:var(--info)}.st-Completed{background:var(--ok-s);color:var(--ok)}
-.bulkbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin:10px 0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}.bulkbar select{min-height:38px;max-width:180px}.bulkbar .muted{font-size:.86rem}.select-task{width:18px;height:18px;flex:none;accent-color:var(--brand)}.assignee-list{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);padding:6px}.assignee-option{display:flex;align-items:center;gap:9px;padding:7px 5px;border-bottom:1px solid var(--line);font-size:.92rem}.assignee-option:last-child{border:0}.assignee-option input{width:18px;height:18px;accent-color:var(--brand)}
+.bulkbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin:10px 0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}.bulkbar select{min-height:38px;max-width:180px}.bulkbar .muted{font-size:.86rem}.select-task,.adm-chk{width:18px;height:18px;flex:none;accent-color:var(--brand);cursor:pointer;vertical-align:middle}th.chk-col,td.chk-col{width:38px;text-align:center;padding-left:8px;padding-right:4px}.assignee-list{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);padding:6px}.assignee-option{display:flex;align-items:center;gap:9px;padding:7px 5px;border-bottom:1px solid var(--line);font-size:.92rem}.assignee-option:last-child{border:0}.assignee-option input{width:18px;height:18px;accent-color:var(--brand)}
 .manager-mail-list{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);padding:4px 10px}.manager-mail-option{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid var(--line)}.manager-mail-option:last-child{border:0}.manager-mail-option input{width:18px;height:18px;accent-color:var(--brand)}
 .empty{padding:44px 20px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--line2);border-radius:10px}
 .empty b{display:block;color:var(--ink);font-size:1.05rem;margin-bottom:4px}
@@ -954,7 +954,7 @@ const priBadge = p => {
 };
 
 /* ================= state ================= */
-const S = { token: '', boot: null, view: 'mine', taskView: { mine: store.get('tm.v.mine') || 'list', team: store.get('tm.v.team') || 'list' }, calMonth: '', calDay: '', filters: { mine: {}, team: {} }, data: { mine: null, team: null }, older: { mine: { beforeMs: 0, excludeIds: [], exhausted: false }, team: { beforeMs: 0, excludeIds: [], exhausted: false } }, ackTasks: [], seq: {}, fresh: {}, openId: '', openTask: null, draft: {}, selected: { mine: new Set(), team: new Set() }, dashboard: null, dashFilters: {}, dashSeq: 0, dashTimer: 0, dashTab: 'overview', dashFilterOpen: false, dashSearch: '', dashTaskQuery: '', mailTab: 'send', mailData: null, mailManagerSearch: '', mailManagers: [], mailManagerCodes: new Set(), mailManagerLoaded: false, adminTab: 'overview', admin: {}, importType: 'people', importMeta: null, importPreview: null, importResult: null, importFileName: '', pick: {} };
+const S = { token: '', boot: null, view: 'mine', taskView: { mine: store.get('tm.v.mine') || 'list', team: store.get('tm.v.team') || 'list' }, calMonth: '', calDay: '', filters: { mine: {}, team: {} }, data: { mine: null, team: null }, older: { mine: { beforeMs: 0, excludeIds: [], exhausted: false }, team: { beforeMs: 0, excludeIds: [], exhausted: false } }, ackTasks: [], seq: {}, fresh: {}, openId: '', openTask: null, draft: {}, selected: { mine: new Set(), team: new Set() }, adminSel: { people: new Set(), templates: new Set(), roles: new Set(), locations: new Set() }, dashboard: null, dashFilters: {}, dashSeq: 0, dashTimer: 0, dashTab: 'overview', dashFilterOpen: false, dashSearch: '', dashTaskQuery: '', mailTab: 'send', mailData: null, mailManagerSearch: '', mailManagers: [], mailManagerCodes: new Set(), mailManagerLoaded: false, adminTab: 'overview', admin: {}, importType: 'people', importMeta: null, importPreview: null, importResult: null, importFileName: '', pick: {} };
 const AUTH_RE = /sign in again|signed out|not active/i;
 let inflight = 0;
 
@@ -1005,6 +1005,7 @@ function api(name, ...args) {
 function forceLogout(msg) {
   if (S.dashTimer) { clearInterval(S.dashTimer); S.dashTimer = 0; }
   if (window.FirebaseBackend && window.FirebaseBackend.apiSignOut) window.FirebaseBackend.apiSignOut().catch(() => {});
+  Object.keys(S.adminSel || {}).forEach(k => S.adminSel[k].clear());
   S.token = ''; S.boot = null; store.del('tm.token'); closeDrawer(true); showLogin(msg);
 }
 
@@ -3497,23 +3498,133 @@ const INDIA_STATES_ALL = [
   'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal'
 ];
 const getIndiaStates = () => (S.admin && S.admin.indiaStates) || (S.boot && S.boot.lists && S.boot.lists.indiaStates) || (S.importMeta && S.importMeta.indiaStates) || INDIA_STATES_ALL;
+let ADM_ROLE_TID = 0;
+const roleSelKey = r => r.isNew ? '__NEW__' + r._tid : r.Role;
+function admBulkBarH(kind, count, label, extraInfo) {
+  if (!count) return '';
+  return h`<div class="bulkbar" role="region" aria-label="Bulk ${label} actions" style="margin:0 0 12px">
+    <b>${count} selected</b>
+    ${extraInfo ? h`<small class="muted">${extraInfo}</small>` : ''}
+    <span class="grow"></span>
+    <button type="button" class="btn danger sm" data-act="admbulkdel" data-kind="${kind}" data-busy="Deleting">Delete selected</button>
+    <button type="button" class="btn sm" data-act="admclear" data-kind="${kind}">Clear</button>
+  </div>`;
+}
+function admHeadChkH(kind, keys, part) {
+  const set = S.adminSel[kind] || new Set();
+  const allOn = keys.length > 0 && keys.every(k => set.has(k));
+  return h`<input type="checkbox" class="adm-chk" data-act="admselall" data-kind="${kind}" data-part="${part || ''}" ${allOn ? 'checked' : ''} ${keys.length ? '' : 'disabled'} aria-label="Select all visible">`;
+}
+function admVisibleKeys(kind, part) {
+  if (kind === 'people') {
+    const q = (S.admin.q || '').toLowerCase(), meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
+    return (S.admin.people || []).filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300).filter(p => p.EmpCode !== meCode && p.EmpCode !== 'ADMIN').map(p => p.EmpCode);
+  }
+  if (kind === 'templates') return (S.admin.tpls || []).map(t => t.id);
+  if (kind === 'roles') {
+    const inUse = S.admin.roleInUse || {};
+    return (S.admin.roles || []).filter(r => r.isNew || (!inUse[r.Role] && r.Role !== 'Admin')).map(roleSelKey);
+  }
+  if (kind === 'locations') {
+    const loc = S.admin.loc || { regions: [], states: [], divisions: [] }, fReg = S.admin.locReg || '', fState = S.admin.locState || '';
+    if (part === 'region') return loc.regions.map(r => 'region:' + (r.id || r.Region));
+    if (part === 'state') return loc.states.filter(s => !fReg || s.Region === fReg).map(s => 'state:' + s.id);
+    if (part === 'division') return loc.divisions.filter(d => (!fReg || d.Region === fReg) && (!fState || d.State === fState)).map(d => 'division:' + d.id);
+  }
+  return [];
+}
+function repaintAdminKind(kind) {
+  if (kind === 'people') paintPeople();
+  else if (kind === 'templates') paintAdminTemplates();
+  else if (kind === 'roles') paintRoles();
+  else if (kind === 'locations') paintLocations();
+}
+async function runAdminBulkDelete(kind, btn) {
+  const set = S.adminSel[kind];
+  if (!set || !set.size) return;
+  const keys = Array.from(set);
+  const labelMap = { people: 'person(s)', templates: 'template(s)', roles: 'role(s)', locations: 'location(s)' };
+  const extraWarn = kind === 'people' ? ' Their account access and directory records will be permanently removed.'
+    : kind === 'templates' ? ' Existing tasks created from them will not be affected.'
+    : kind === 'locations' ? ' Selected divisions, states, and regions without remaining dependents or employees will be removed.'
+    : '';
+  if (!window.confirm(`Permanently delete ${keys.length} selected ${labelMap[kind] || 'item(s)'}?${extraWarn}`)) return;
+
+  await busy(btn, async () => {
+    try {
+      if (kind === 'people') {
+        const r = await api('apiBulkDeletePeople', S.token, keys);
+        (r.deletedCodes || []).forEach(c => set.delete(c));
+        const failCount = (r.failed || []).length;
+        toast(`${r.deleted} person(s) deleted.` + (failCount ? ` ${failCount} skipped (${r.failed[0].reason})` : ''), failCount > 0);
+        if (inAdmin('people')) await adminPeople();
+      } else if (kind === 'templates') {
+        const r = await api('apiBulkDeleteTemplates', S.token, keys);
+        (r.deletedIds || []).forEach(id => set.delete(id));
+        const failCount = (r.failed || []).length;
+        toast(`${r.deleted} template(s) deleted.` + (failCount ? ` ${failCount} skipped.` : ''), failCount > 0);
+        if (inAdmin('templates')) await adminTemplates();
+      } else if (kind === 'locations') {
+        const items = keys.map(k => {
+          const i = k.indexOf(':');
+          return i > 0 ? { kind: k.slice(0, i), id: k.slice(i + 1) } : null;
+        }).filter(Boolean);
+        const r = await api('apiBulkDeleteLocations', S.token, items);
+        (r.deletedKeys || []).forEach(k => set.delete(k));
+        const failCount = (r.failed || []).length;
+        toast(`${r.deleted} location(s) deleted.` + (failCount ? ` ${failCount} skipped (${r.failed[0].reason})` : ''), failCount > 0);
+        if (inAdmin('locations')) await adminLocations();
+      } else if (kind === 'roles') {
+        const newKeys = new Set(keys.filter(k => k.startsWith('__NEW__')));
+        const savedNames = keys.filter(k => !k.startsWith('__NEW__'));
+        if (newKeys.size) {
+          S.admin.roles = (S.admin.roles || []).filter(r => !newKeys.has(roleSelKey(r)));
+          newKeys.forEach(k => set.delete(k));
+        }
+        if (savedNames.length) {
+          const r = await api('apiBulkDeleteRoles', S.token, savedNames);
+          const delSet = new Set(r.deletedNames || []);
+          delSet.forEach(n => set.delete(n));
+          const failCount = (r.failed || []).length;
+          toast(`${r.deleted} role(s) deleted.` + (failCount ? ` ${failCount} skipped (${r.failed[0].reason})` : ''), failCount > 0);
+          const unsaved = (S.admin.roles || []).filter(x => x.isNew);
+          if (inAdmin('roles')) {
+            await adminRoles();
+            if (unsaved.length) { S.admin.roles = S.admin.roles.concat(unsaved); paintRoles(); }
+          }
+        } else {
+          toast(`${newKeys.size} unsaved role(s) removed.`);
+          paintRoles();
+        }
+      }
+    } catch (e) {
+      if (!e.auth) toast(e.message || 'Bulk delete failed.', true);
+    }
+  });
+}
 
 async function adminPeople() {
   const r = await api('apiAdminPeople', S.token); if (!inAdmin('people')) return;
   S.admin.people = r.people; S.admin.roleNames = r.roles; S.admin.regionNames = r.regions; S.admin.states = r.states || []; S.admin.divisions = r.divisions || []; S.admin.indiaStates = r.indiaStates || INDIA_STATES_ALL; S.admin.appRoles = r.appRoles || ['User', 'Division Admin', 'State Admin', 'Region Admin']; S.admin.q = S.admin.q || '';
+  const validCodes = new Set((r.people || []).map(p => p.EmpCode));
+  Array.from(S.adminSel.people).forEach(c => { if (!validCodes.has(c)) S.adminSel.people.delete(c); });
   mount($('#adm'), h`<div class="panel"><div class="actions" style="justify-content:space-between;margin-bottom:12px"><input class="cell-in" style="max-width:300px" data-in="peopleq" type="search" placeholder="Search people" value="${S.admin.q}" aria-label="Search people" maxlength="100"><div class="actions"><button class="btn" data-act="goimport" data-kind="people">Import Excel</button><button class="btn primary" data-act="addperson">+ Add person</button></div></div>
-    <div class="scroll-x"><table class="tbl"><thead><tr><th>Name</th><th>Code</th><th>Role / Scope</th><th>Location (Region › State › Division)</th><th>Manager</th><th>Status</th><th></th></tr></thead><tbody id="ptbody"></tbody></table></div></div>`);
+    <div id="adm-bulk-people"></div>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th class="chk-col" id="pe-all-th"></th><th>Name</th><th>Code</th><th>Role / Scope</th><th>Location (Region › State › Division)</th><th>Manager</th><th>Status</th><th></th></tr></thead><tbody id="ptbody"></tbody></table></div></div>`);
   paintPeople();
 }
 function paintPeople() {
   const q = (S.admin.q || '').toLowerCase(), by = {}; S.admin.people.forEach(p => { by[p.EmpCode] = p; });
   const meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
   const rows = S.admin.people.filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300);
+  const selKeys = rows.filter(p => p.EmpCode !== meCode && p.EmpCode !== 'ADMIN').map(p => p.EmpCode);
+  if ($('#pe-all-th')) mount($('#pe-all-th'), admHeadChkH('people', selKeys, ''));
+  if ($('#adm-bulk-people')) mount($('#adm-bulk-people'), admBulkBarH('people', S.adminSel.people.size, 'people'));
   mount($('#ptbody'), rows.length ? h`${rows.map(p => {
     const loc = [p.Region, p.State, p.Division].filter(Boolean).join(' › ');
     const canDel = p.EmpCode !== meCode && p.EmpCode !== 'ADMIN';
-    return h`<tr class="click" data-act="editperson" data-c="${p.EmpCode}" tabindex="0"><td><b>${p.EmpName}</b><br><small>${p.Email}</small></td><td>${p.EmpCode}</td><td><b>${p.Role}</b>${p.AppRole && p.AppRole !== 'User' ? h`<br><span class="task-origin">${p.AppRole}</span>` : ''}</td><td>${loc || '—'}</td><td>${p.Nazim ? (by[p.Nazim] ? by[p.Nazim].EmpName : p.Nazim) : '—'}</td><td>${p.Active === 'Y' ? h`<span class="st st-Completed">Active</span>` : h`<span class="st st-Pending">Off</span>`}</td><td>${canDel ? h`<button type="button" class="btn ghost sm danger" data-act="delperson" data-c="${p.EmpCode}" data-n="${p.EmpName}" title="Delete person">Delete</button>` : ''}</td></tr>`;
-  })}` : h`<tr><td colspan="7" class="muted">No one found.</td></tr>`);
+    return h`<tr class="click" data-act="editperson" data-c="${p.EmpCode}" tabindex="0"><td class="chk-col" data-act="admnoop">${canDel ? h`<input type="checkbox" class="adm-chk" data-act="admselect" data-kind="people" data-k="${p.EmpCode}" ${S.adminSel.people.has(p.EmpCode) ? 'checked' : ''} aria-label="Select ${p.EmpName}">` : ''}</td><td><b>${p.EmpName}</b><br><small>${p.Email}</small></td><td>${p.EmpCode}</td><td><b>${p.Role}</b>${p.AppRole && p.AppRole !== 'User' ? h`<br><span class="task-origin">${p.AppRole}</span>` : ''}</td><td>${loc || '—'}</td><td>${p.Nazim ? (by[p.Nazim] ? by[p.Nazim].EmpName : p.Nazim) : '—'}</td><td>${p.Active === 'Y' ? h`<span class="st st-Completed">Active</span>` : h`<span class="st st-Pending">Off</span>`}</td><td>${canDel ? h`<button type="button" class="btn ghost sm danger" data-act="delperson" data-c="${p.EmpCode}" data-n="${p.EmpName}" title="Delete person">Delete</button>` : ''}</td></tr>`;
+  })}` : h`<tr><td colspan="8" class="muted">No one found.</td></tr>`);
 }
 function personRegionOptionsHtml(curReg) {
   const list = S.admin.regionNames || [];
@@ -3591,14 +3702,18 @@ async function savePerson(form, btn) {
 /* ---- admin: task templates ---- */
 async function adminTemplates() {
   const r = await api('apiAdminTemplates', S.token); if (!inAdmin('templates')) return;
-  S.admin.tpls = r.templates; S.admin.tplRoles = r.roles; paintAdminTemplates();
+  S.admin.tpls = r.templates; S.admin.tplRoles = r.roles;
+  const validIds = new Set((r.templates || []).map(t => t.id));
+  Array.from(S.adminSel.templates).forEach(id => { if (!validIds.has(id)) S.adminSel.templates.delete(id); });
+  paintAdminTemplates();
 }
 const tplShownFor = t => t.all ? h`<span class="task-origin">All designations</span>` : t.roles.length ? h`${t.roles.map(r => h`<span class="task-origin" style="margin:0 4px 4px 0">${r}</span>`)}` : h`<small class="muted">Not shown to anyone</small>`;
 function paintAdminTemplates() {
-  const list = S.admin.tpls || [];
+  const list = S.admin.tpls || [], selKeys = list.map(t => t.id);
   mount($('#adm'), h`<div class="panel"><div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0">Task templates</h3><div class="actions"><button class="btn" data-act="goimport" data-kind="templates">Import Excel</button><button class="btn primary" data-act="newtpl">+ New template</button></div></div>
     <p class="muted">A template is a ready-made task (title, description). Nazims and admins pick it instead of typing. Choose which <b>designations</b> each template is shown for; the designation is the one held by the <b>employee receiving</b> the task. Switch a template off to hide it from everyone without deleting it.</p>
-    ${list.length ? h`<div class="scroll-x"><table class="tbl"><thead><tr><th>Template</th><th>Shown for</th><th>On</th><th></th></tr></thead><tbody>${list.map(t => h`<tr><td><b>${t.title}</b>${t.description && h`<br><small class="muted">${t.description.length > 90 ? t.description.slice(0, 90) + '…' : t.description}</small>`}</td><td>${tplShownFor(t)}</td><td><label class="sw"><input type="checkbox" data-ch="tplactive" data-id="${t.id}" ${t.active ? 'checked' : ''} aria-label="Template is on"><span></span></label></td><td><button class="btn sm" data-act="edittpl" data-id="${t.id}">Edit</button></td></tr>`)}</tbody></table></div>` : h`<div class="empty"><b>No templates yet</b>Create your first one, for example “Prepare monthly salary register”.</div>`}</div>`);
+    ${admBulkBarH('templates', S.adminSel.templates.size, 'templates')}
+    ${list.length ? h`<div class="scroll-x"><table class="tbl"><thead><tr><th class="chk-col">${admHeadChkH('templates', selKeys, '')}</th><th>Template</th><th>Shown for</th><th>On</th><th></th></tr></thead><tbody>${list.map(t => h`<tr><td class="chk-col"><input type="checkbox" class="adm-chk" data-act="admselect" data-kind="templates" data-k="${t.id}" ${S.adminSel.templates.has(t.id) ? 'checked' : ''} aria-label="Select ${t.title}"></td><td><b>${t.title}</b>${t.description && h`<br><small class="muted">${t.description.length > 90 ? t.description.slice(0, 90) + '…' : t.description}</small>`}</td><td>${tplShownFor(t)}</td><td><label class="sw"><input type="checkbox" data-ch="tplactive" data-id="${t.id}" ${t.active ? 'checked' : ''} aria-label="Template is on"><span></span></label></td><td><button class="btn sm" data-act="edittpl" data-id="${t.id}">Edit</button></td></tr>`)}</tbody></table></div>` : h`<div class="empty"><b>No templates yet</b>Create your first one, for example “Prepare monthly salary register”.</div>`}</div>`);
 }
 function openTemplate(id) {
   const found = id ? (S.admin.tpls || []).find(x => x.id === id) : null, isNew = !found;
@@ -3628,6 +3743,8 @@ async function adminRoles() {
   const r = await api('apiAdminRoles', S.token); if (!inAdmin('roles')) return;
   S.admin.roles = r.roles.map(x => Object.assign({}, x, { isNew: false }));
   S.admin.roleInUse = r.inUse || {};
+  const validRoleKeys = new Set(S.admin.roles.map(roleSelKey));
+  Array.from(S.adminSel.roles).forEach(k => { if (!validRoleKeys.has(k)) S.adminSel.roles.delete(k); });
   paintRoles();
 }
 function sw(bind, i, k, on) { return h`<label class="sw"><input type="checkbox" data-bind="${bind}" data-i="${i}" data-k="${k}" ${on ? 'checked' : ''} aria-label="${k}"><span></span></label>`; }
@@ -3658,6 +3775,7 @@ function paintRoles() {
   const roleNames = roles.map(x => x.Role).filter(Boolean);
   const tree = buildRoleTreeNodes(roles);
   const unusedCount = roles.filter(r => r.Role && r.Role !== 'Admin' && !inUse[r.Role]).length;
+  const selKeys = roles.filter(r => r.isNew || (!inUse[r.Role] && r.Role !== 'Admin')).map(roleSelKey);
 
   mount($('#adm'), h`<div style="display:grid;gap:16px">
     <section class="panel" style="margin:0">
@@ -3671,11 +3789,14 @@ function paintRoles() {
           <button type="button" class="btn" data-act="goimport" data-kind="roles">⬆ Import Excel</button>
         </div>
       </div>
-      <div class="scroll-x"><table class="tbl"><thead><tr><th>Role Name</th><th>Reports To (Parent Role)</th><th>Tier</th><th>Head Office</th><th>Admin</th><th>Active</th><th>In Use</th><th></th></tr></thead><tbody>
+      ${admBulkBarH('roles', S.adminSel.roles.size, 'roles')}
+      <div class="scroll-x"><table class="tbl"><thead><tr><th class="chk-col">${admHeadChkH('roles', selKeys, '')}</th><th>Role Name</th><th>Reports To (Parent Role)</th><th>Tier</th><th>Head Office</th><th>Admin</th><th>Active</th><th>In Use</th><th></th></tr></thead><tbody>
       ${roles.map((r, i) => {
         const used = inUse[r.Role] || 0;
         const canDelete = r.isNew || (!used && r.Role !== 'Admin');
+        const rk = roleSelKey(r);
         return h`<tr>
+          <td class="chk-col">${canDelete ? h`<input type="checkbox" class="adm-chk" data-act="admselect" data-kind="roles" data-k="${rk}" ${S.adminSel.roles.has(rk) ? 'checked' : ''} aria-label="Select ${r.Role || 'new role'}">` : ''}</td>
           <td>${r.isNew ? h`<input class="cell-in" data-bind="roles" data-i="${i}" data-k="Role" value="${r.Role}" placeholder="Role name" aria-label="Role name" maxlength="80">` : h`<b>${r.Role}</b>`}</td>
           <td><select class="cell-in" data-bind="roles" data-i="${i}" data-k="ParentRole" aria-label="Reports to role">
             <option value="">Top Level (None)</option>
@@ -3719,6 +3840,12 @@ async function adminLocations() {
   S.admin.indiaStates = r.indiaStates || INDIA_STATES_ALL;
   S.admin.locReg = S.admin.locReg || '';
   S.admin.locState = S.admin.locState || '';
+  const validLocKeys = new Set([
+    ...S.admin.loc.regions.map(x => 'region:' + (x.id || x.Region)),
+    ...S.admin.loc.states.map(x => 'state:' + x.id),
+    ...S.admin.loc.divisions.map(x => 'division:' + x.id)
+  ]);
+  Array.from(S.adminSel.locations).forEach(k => { if (!validLocKeys.has(k)) S.adminSel.locations.delete(k); });
   paintLocations();
 }
 function paintLocations() {
@@ -3730,6 +3857,16 @@ function paintLocations() {
   const statesForReg = loc.states.filter(s => !fReg || s.Region === fReg);
   const activeStatesForReg = statesForReg.filter(s => s.Active).map(s => s.State);
   const divsFiltered = loc.divisions.filter(d => (!fReg || d.Region === fReg) && (!fState || d.State === fState));
+  const regKeys = loc.regions.map(r => 'region:' + (r.id || r.Region));
+  const stateKeys = statesForReg.map(s => 'state:' + s.id);
+  const divKeys = divsFiltered.map(d => 'division:' + d.id);
+  const locCounts = { region: 0, state: 0, division: 0 };
+  S.adminSel.locations.forEach(k => { const p = k.split(':')[0]; if (locCounts[p] !== undefined) locCounts[p]++; });
+  const locBreakdown = [
+    locCounts.region ? `${locCounts.region} region${locCounts.region === 1 ? '' : 's'}` : '',
+    locCounts.state ? `${locCounts.state} state${locCounts.state === 1 ? '' : 's'}` : '',
+    locCounts.division ? `${locCounts.division} division${locCounts.division === 1 ? '' : 's'}` : ''
+  ].filter(Boolean).join(' · ');
 
   mount($('#adm'), h`<div style="display:grid;gap:16px">
     <section class="panel" style="margin:0">
@@ -3753,6 +3890,8 @@ function paintLocations() {
       </div>
     </section>
 
+    ${admBulkBarH('locations', S.adminSel.locations.size, 'locations', locBreakdown)}
+
     <div class="adm-grid">
       <section class="panel" style="margin:0">
         <h3>1. Regions (under India)</h3>
@@ -3760,8 +3899,8 @@ function paintLocations() {
           <input id="loc-new-reg" class="cell-in" placeholder="Add region manually (e.g. North, Delhi)" maxlength="60" required>
           <button class="btn primary sm" data-busy="Adding">+ Add</button>
         </form>
-        ${loc.regions.length ? h`<div class="scroll-x" style="max-height:300px;overflow-y:auto"><table class="tbl"><thead><tr><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
-          ${loc.regions.map(r => h`<tr><td><b>${r.Region}</b></td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="region" data-id="${r.id || r.Region}" data-name="${r.Region}" ${r.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="region" data-id="${r.id || r.Region}" title="Delete unused region">✕</button></td></tr>`)}
+        ${loc.regions.length ? h`<div class="scroll-x" style="max-height:300px;overflow-y:auto"><table class="tbl"><thead><tr><th class="chk-col">${admHeadChkH('locations', regKeys, 'region')}</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
+          ${loc.regions.map(r => { const lk = 'region:' + (r.id || r.Region); return h`<tr><td class="chk-col"><input type="checkbox" class="adm-chk" data-act="admselect" data-kind="locations" data-k="${lk}" ${S.adminSel.locations.has(lk) ? 'checked' : ''} aria-label="Select ${r.Region}"></td><td><b>${r.Region}</b></td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="region" data-id="${r.id || r.Region}" data-name="${r.Region}" ${r.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="region" data-id="${r.id || r.Region}" title="Delete unused region">✕</button></td></tr>`; })}
         </tbody></table></div>` : h`<div class="empty" style="padding:20px"><b>No regions yet</b>Add your first Region manually above or import via Excel.</div>`}
       </section>
 
@@ -3779,8 +3918,8 @@ function paintLocations() {
             <button class="btn primary sm" data-busy="Adding">+ Add</button>
           </div>
         </form>
-        ${statesForReg.length ? h`<div class="scroll-x" style="max-height:260px;overflow-y:auto"><table class="tbl"><thead><tr><th>State</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
-          ${statesForReg.map(s => h`<tr><td><b>${s.State}</b></td><td>${s.Region}</td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="state" data-id="${s.id}" data-reg="${s.Region}" data-name="${s.State}" ${s.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="state" data-id="${s.id}" title="Delete unused state">✕</button></td></tr>`)}
+        ${statesForReg.length ? h`<div class="scroll-x" style="max-height:260px;overflow-y:auto"><table class="tbl"><thead><tr><th class="chk-col">${admHeadChkH('locations', stateKeys, 'state')}</th><th>State</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
+          ${statesForReg.map(s => { const lk = 'state:' + s.id; return h`<tr><td class="chk-col"><input type="checkbox" class="adm-chk" data-act="admselect" data-kind="locations" data-k="${lk}" ${S.adminSel.locations.has(lk) ? 'checked' : ''} aria-label="Select ${s.State}"></td><td><b>${s.State}</b></td><td>${s.Region}</td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="state" data-id="${s.id}" data-reg="${s.Region}" data-name="${s.State}" ${s.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="state" data-id="${s.id}" title="Delete unused state">✕</button></td></tr>`; })}
         </tbody></table></div>` : h`<div class="empty" style="padding:20px"><b>No states mapped yet</b>Pick a Region and Indian State above to link them.</div>`}
       </section>
 
@@ -3791,8 +3930,8 @@ function paintLocations() {
           <select id="loc-dv-st" class="cell-in" required><option value="">Choose State…</option>${activeStatesForReg.map(s => h`<option value="${s}" ${fState === s ? 'selected' : ''}>${s}</option>`)}</select>
           <div style="display:flex;gap:8px"><input id="loc-new-dv" class="cell-in" placeholder="Add division manually" maxlength="80" required><button class="btn primary sm" data-busy="Adding">+ Add</button></div>
         </form>
-        ${divsFiltered.length ? h`<div class="scroll-x" style="max-height:320px;overflow-y:auto"><table class="tbl"><thead><tr><th>Division</th><th>State</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
-          ${divsFiltered.map(d => h`<tr><td><b>${d.Division}</b></td><td>${d.State}</td><td>${d.Region}</td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="division" data-id="${d.id}" data-reg="${d.Region}" data-st="${d.State}" data-name="${d.Division}" ${d.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="division" data-id="${d.id}" title="Delete unused division">✕</button></td></tr>`)}
+        ${divsFiltered.length ? h`<div class="scroll-x" style="max-height:320px;overflow-y:auto"><table class="tbl"><thead><tr><th class="chk-col">${admHeadChkH('locations', divKeys, 'division')}</th><th>Division</th><th>State</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>
+          ${divsFiltered.map(d => { const lk = 'division:' + d.id; return h`<tr><td class="chk-col"><input type="checkbox" class="adm-chk" data-act="admselect" data-kind="locations" data-k="${lk}" ${S.adminSel.locations.has(lk) ? 'checked' : ''} aria-label="Select ${d.Division}"></td><td><b>${d.Division}</b></td><td>${d.State}</td><td>${d.Region}</td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="division" data-id="${d.id}" data-reg="${d.Region}" data-st="${d.State}" data-name="${d.Division}" ${d.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="division" data-id="${d.id}" title="Delete unused division">✕</button></td></tr>`; })}
         </tbody></table></div>` : h`<div class="empty" style="padding:20px"><b>No divisions yet</b>Select a Region &amp; State above and type a Division name to add it.</div>`}
       </section>
     </div>
@@ -4822,17 +4961,58 @@ const ACT = {
   newtpl: () => openTemplate(''), edittpl: el => openTemplate(el.dataset.id),
   deltpl: el => { if (!window.confirm('Delete this template? Tasks already created from it are not affected.')) return; busy(el, async () => { try { await api('apiDeleteTemplate', S.token, el.dataset.id); closeDrawer(true); toast('Template deleted.'); if (inAdmin('templates')) adminTemplates(); } catch (e) { if (!e.auth) toast(e.message, true); } }); },
   genpw: () => { const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', v = new Uint32Array(12); (window.crypto || window.msCrypto).getRandomValues(v); $('#pe-pw').value = Array.from(v, x => a[x % a.length]).join('') + '9'; },
-  addrole: () => { S.admin.roles.push({ Role: '', ParentRole: '', Level: 1, Chain: 'Custom', IsHeadOffice: false, IsAdmin: false, Active: true, isNew: true }); paintRoles(); },
-  rmrole: el => { S.admin.roles.splice(Number(el.dataset.i), 1); paintRoles(); },
+  addrole: () => { S.admin.roles.push({ Role: '', ParentRole: '', Level: 1, Chain: 'Custom', IsHeadOffice: false, IsAdmin: false, Active: true, isNew: true, _tid: ++ADM_ROLE_TID }); paintRoles(); },
+  rmrole: el => { const idx = Number(el.dataset.i), removed = S.admin.roles[idx]; if (removed) S.adminSel.roles.delete(roleSelKey(removed)); S.admin.roles.splice(idx, 1); paintRoles(); },
   rmunusedroles: () => {
     const inUse = S.admin.roleInUse || {};
     const before = S.admin.roles.length;
     S.admin.roles = S.admin.roles.filter(r => r.Role === 'Admin' || !!inUse[r.Role]);
     const kept = new Set(S.admin.roles.map(r => r.Role));
     S.admin.roles.forEach(r => { if (r.ParentRole && !kept.has(r.ParentRole)) r.ParentRole = ''; });
+    S.adminSel.roles.clear();
     toast(`Removed ${before - S.admin.roles.length} unused role(s). Click "Save roles & hierarchy" to apply.`);
     paintRoles();
   },
+  admnoop: (el, e) => { if (e) e.stopPropagation(); },
+  admselect: (el, e) => {
+    if (e) e.stopPropagation();
+    const kind = el.dataset.kind, key = el.dataset.k, set = S.adminSel[kind];
+    if (!set || !key) return;
+    const limit = kind === 'people' ? 100 : kind === 'locations' ? 300 : 200;
+    if (el.checked && !set.has(key) && set.size >= limit) {
+      el.checked = false;
+      toast(`Bulk selection is limited to ${limit} items.`, true);
+      return;
+    }
+    if (el.checked) set.add(key); else set.delete(key);
+    repaintAdminKind(kind);
+  },
+  admselall: (el, e) => {
+    if (e) e.stopPropagation();
+    const kind = el.dataset.kind, part = el.dataset.part || '', set = S.adminSel[kind];
+    if (!set) return;
+    const keys = admVisibleKeys(kind, part);
+    const limit = kind === 'people' ? 100 : kind === 'locations' ? 300 : 200;
+    if (el.checked) {
+      let capped = false;
+      keys.forEach(k => {
+        if (!set.has(k)) {
+          if (set.size >= limit) { capped = true; return; }
+          set.add(k);
+        }
+      });
+      if (capped) toast(`Selected up to ${limit} item(s) (bulk limit).`, true);
+    } else {
+      keys.forEach(k => set.delete(k));
+    }
+    repaintAdminKind(kind);
+  },
+  admclear: el => {
+    const kind = el.dataset.kind;
+    if (S.adminSel[kind]) S.adminSel[kind].clear();
+    repaintAdminKind(kind);
+  },
+  admbulkdel: el => runAdminBulkDelete(el.dataset.kind, el),
   saveroles: el => busy(el, async () => { const err = $('#rl-err'); err.hidden = true; try { await api('apiSaveRoles', S.token, S.admin.roles.map(r => ({ Role: r.Role, ParentRole: r.ParentRole || '', Level: r.Level, Chain: r.Chain, IsHeadOffice: r.IsHeadOffice, IsAdmin: r.IsAdmin, Active: r.Active }))); toast('Roles & hierarchy saved.'); adminRoles(); } catch (e) { err.textContent = e.message; err.hidden = false; } }),
   delloc: el => {
     const kind = el.dataset.kind, id = el.dataset.id;
@@ -5014,6 +5194,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('.plist').every(u => u.hidden)) { $('.plist').forEach(u => { u.hidden = true; }); return; }
     if (isDrawerOpen) { closeDrawer(); return; }
+    if (S.view === 'admin' && S.adminSel && S.adminSel[S.adminTab] && S.adminSel[S.adminTab].size) { S.adminSel[S.adminTab].clear(); repaintAdminKind(S.adminTab); return; }
     if (S.selected && S.selected[S.view] && S.selected[S.view].size) { S.selected[S.view].clear(); renderList(S.view); return; }
     if (isInput) { document.activeElement.blur(); return; }
     return;
