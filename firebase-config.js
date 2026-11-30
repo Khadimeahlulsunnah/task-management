@@ -19,7 +19,14 @@ const emailConfig = {
   senderName: "Task Management"
 };
 
+// Firebase App Check (Fraud Defense / reCAPTCHA Enterprise)
+const appCheckConfig = {
+  provider: "enterprise", // "enterprise" (Fraud Defense / reCAPTCHA Enterprise) or "v3" (classic reCAPTCHA v3)
+  recaptchaSiteKey: "6LeJmDkuAAAAAH7G-SNIxnXT1O-qxfFmYRIbqN_S"
+};
+
 if (typeof window !== 'undefined') {
   window.FIREBASE_CONFIG = firebaseConfig;
   window.EMAIL_CONFIG = emailConfig;
+  window.APP_CHECK_CONFIG = appCheckConfig;
 }
