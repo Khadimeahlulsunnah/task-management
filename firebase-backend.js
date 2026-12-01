@@ -587,26 +587,32 @@
     }
   }
 
+  function authErr_(code, message) {
+    const e = new Error(message);
+    e.errCode = code;
+    return e;
+  }
+
   // ================= Auth Guard =================
   async function tmAuth_() {
     const fbUser = await waitForFirebaseUser_();
-    if (!fbUser) throw new Error('Please sign in again.');
+    if (!fbUser) throw authErr_('AUTH_REQUIRED', 'Please sign in again.');
 
     const userSnap = await db.collection('users').doc(fbUser.uid).get();
-    if (!userSnap.exists) throw new Error('Your account profile is missing. Please sign in again.');
+    if (!userSnap.exists) throw authErr_('AUTH_REQUIRED', 'Your account profile is missing. Please sign in again.');
     const profile = userSnap.data();
-    if (profile.Active !== 'Y') throw new Error('This account is not active. Please contact your administrator.');
+    if (profile.Active !== 'Y') throw authErr_('ACCOUNT_INACTIVE', 'This account is not active. Please contact your administrator.');
 
     const hier = await tmHierarchy_();
     const emp = hier.byCode[String(profile.EmpCode)];
-    if (!emp || emp.Active !== 'Y') throw new Error('This account is not active. Please contact your administrator.');
+    if (!emp || emp.Active !== 'Y') throw authErr_('ACCOUNT_INACTIVE', 'This account is not active. Please contact your administrator.');
     const localSv = tmGetLocalSv_();
     const liveSv = String(profile.SessionVersion || '1');
     if (localSv && localSv !== liveSv) {
       await fbAuth.signOut().catch(() => {});
       if (window.CryptoVault) window.CryptoVault.clearSession();
       tmClearLocalSv_();
-      throw new Error('You were signed out. Please sign in again.');
+      throw authErr_('SESSION_EXPIRED', 'You were signed out. Please sign in again.');
     }
     if (!localSv) tmSetLocalSv_(liveSv);
 
@@ -1981,7 +1987,7 @@
       const userSnap = await db.collection('users').doc(fbUser.uid).get();
       if (!userSnap.exists || userSnap.data().Active !== 'Y') {
         await fbAuth.signOut().catch(() => {});
-        return { ok: false, error: 'This account is not active. Please contact your administrator.' };
+        return { ok: false, errCode: 'ACCOUNT_INACTIVE', error: 'This account is not active. Please contact your administrator.' };
       }
 
       const empCode = userSnap.data().EmpCode;
@@ -2059,7 +2065,13 @@
       people.sort((x, y) => x.n.localeCompare(y.n));
       out.people = people;
 
-      const [regionsList, statesList, divisionsList] = await Promise.all([tmRegions_(), tmStates_(), tmDivisions_()]);
+      const [regionsList, statesList, divisionsList, hasRecovery] = await Promise.all([
+        tmRegions_(), tmStates_(), tmDivisions_(),
+        window.CryptoVault && typeof window.CryptoVault.hasRecoveryKey === 'function'
+          ? window.CryptoVault.hasRecoveryKey(db, me.EmpCode)
+          : Promise.resolve(false)
+      ]);
+      out.user.hasRecoveryKey = !!hasRecovery;
       const activeDivs = divisionsList.filter(x => x.Active);
       const mergedDivNames = Array.from(new Set(activeDivs.map(x => x.Division).concat(Object.keys(divisions)))).sort();
       out.lists = {
@@ -2088,8 +2100,49 @@
       const cred = firebase.auth.EmailAuthProvider.credential(fbUser.email, password);
       try { await fbUser.reauthenticateWithCredential(cred); }
       catch (e) { throw new Error('Incorrect password.'); }
-      if (window.CryptoVault) await window.CryptoVault.initForUser(db, user.EmpCode, password);
+      const res = window.CryptoVault ? await window.CryptoVault.initForUser(db, user.EmpCode, password) : { ok: false };
+      if (res && res.needsRecovery) {
+        return { ok: false, needsRecovery: true, error: 'Your password changed since the vault was locked. Enter your recovery key to unlock previous confidential tasks.' };
+      }
+      return { ok: true, unlocked: true, hasRecoveryKey: !!(res && res.hasRecoveryKey) };
+    },
+
+    apiSetupRecoveryKey: async function (token) {
+      const { user } = await tmAuth_(token);
+      if (!window.CryptoVault || typeof window.CryptoVault.setupRecoveryKey !== 'function') {
+        throw new Error('Encryption vault is unavailable.');
+      }
+      return window.CryptoVault.setupRecoveryKey(db, user.EmpCode);
+    },
+
+    apiRecoverVault: async function (token, recoveryCode, currentPassword) {
+      const { user, fbUser } = await tmAuth_(token);
+      if (!currentPassword) throw new Error('Enter your current sign-in password.');
+      const cred = firebase.auth.EmailAuthProvider.credential(fbUser.email, currentPassword);
+      try { await fbUser.reauthenticateWithCredential(cred); }
+      catch (e) { throw new Error('Incorrect current sign-in password.'); }
+      if (!window.CryptoVault || typeof window.CryptoVault.recoverWithCode !== 'function') {
+        throw new Error('Encryption vault is unavailable.');
+      }
+      await window.CryptoVault.recoverWithCode(db, user.EmpCode, recoveryCode, currentPassword);
       return { ok: true, unlocked: true };
+    },
+
+    apiRequestPasswordReset: async function (identifier) {
+      if (!initFirebase()) throw new Error('Firebase is not configured.');
+      const id = String(identifier || '').trim();
+      if (!id) throw new Error('Enter your Employee Code or email address.');
+      let email = id.indexOf('@') >= 0 ? id.toLowerCase() : '';
+      if (!email) {
+        try {
+          const snap = await db.collection('authLookup').doc(id.toUpperCase()).get();
+          if (snap.exists && snap.data().email) email = String(snap.data().email).toLowerCase();
+        } catch (e) { /* ignore lookup errors to avoid user enumeration */ }
+      }
+      if (email && !email.endsWith('@tm.internal')) {
+        await fbAuth.sendPasswordResetEmail(email).catch(() => {});
+      }
+      return { ok: true, message: 'If an active account with a valid email exists, a password reset link has been sent.' };
     },
 
     // 3. List & Export Tasks
@@ -3381,7 +3434,7 @@
       const calendarTasks = await Promise.all(calCandidates.slice(0, 200).map(it => shapeOnce(it.rec.task)));
 
       const doneTotal = completedOnTime + completedLate;
-      const onTimeRate = doneTotal ? Math.round(completedOnTime * 1000 / doneTotal) / 10 : (counts.Total ? Math.round((counts.Total - counts.Overdue) * 1000 / counts.Total) / 10 : 100);
+      const onTimeRate = doneTotal ? Math.round(completedOnTime * 1000 / doneTotal) / 10 : (counts.Total ? Math.round((counts.Total - counts.Overdue) * 1000 / counts.Total) / 10 : null);
 
       const empList = values(byEmployee);
       const openVals = empList.map(e => e.open || 0);
@@ -4239,6 +4292,33 @@
       await tmRebuildDirectoryDoc_();
       await tmAudit_(user.EmpCode, 'PERSON_DELETE', code, { name: target.EmpName });
       return { ok: true, EmpCode: code, message: `${target.EmpName} (${code}) removed.` };
+    },
+
+    apiDeactivatePerson: async function (token, empCode) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+
+      const code = tmClip_(empCode, 30).toUpperCase();
+      if (!code) throw new Error('Employee code is required.');
+      if (code === String(user.EmpCode).toUpperCase()) throw new Error('You cannot deactivate your own account.');
+      if (code === 'ADMIN') throw new Error('The primary ADMIN account cannot be deactivated.');
+
+      const hier = await tmHierarchyLive_();
+      const target = hier.byCode[code];
+      if (!target) throw new Error('Employee not found.');
+
+      const batch = db.batch();
+      batch.update(db.collection('employees').doc(code), { Active: 'N' });
+      if (target.AuthUid) {
+        batch.update(db.collection('users').doc(target.AuthUid), { Active: 'N' });
+      }
+      await batch.commit();
+
+      memoClear({ clearDirIdb: true });
+      await tmRebuildDirectoryDoc_();
+      await tmAudit_(user.EmpCode, 'PERSON_DEACTIVATE', code, { name: target.EmpName });
+      return { ok: true, EmpCode: code, message: `${target.EmpName} (${code}) marked inactive.` };
     },
 
     apiBulkDeletePeople: async function (token, empCodes) {
