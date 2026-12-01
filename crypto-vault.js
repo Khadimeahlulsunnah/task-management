@@ -321,15 +321,18 @@
         try {
           const priv = await unwrapPrivateKeyWithPassword(data.wrappedPrivateKey, password);
           await saveSessionKeys(empCode, priv, data.publicKeyJwk);
-          return { ok: true, created: false };
+          return { ok: true, created: false, hasRecoveryKey: !!data.wrappedRecoveryKey };
         } catch (err) {
-          // Password may have been reset by an admin; generate a fresh keypair so user isn't locked out.
+          if (data.wrappedRecoveryKey) {
+            console.warn('Password unwrap failed; recovery key is available to restore prior tasks.');
+            return { ok: false, locked: true, needsRecovery: true, hasRecoveryKey: true };
+          }
           console.warn('Could not unwrap existing vault key (likely password reset); rotating keypair.');
         }
       } else if (await restoreSession(empCode)) {
-        return { ok: true, created: false };
+        return { ok: true, created: false, hasRecoveryKey: !!data.wrappedRecoveryKey };
       } else {
-        return { ok: false, locked: true };
+        return { ok: false, locked: true, hasRecoveryKey: !!data.wrappedRecoveryKey };
       }
     }
 
@@ -346,12 +349,74 @@
       EmpCode: empCode,
       publicKeyJwk,
       wrappedPrivateKey,
-      keyVersion: 1,
+      keyVersion: (snap.exists && snap.data().keyVersion ? snap.data().keyVersion : 0) + 1,
       updatedAt: new Date()
-    });
+    }, { merge: true });
 
     await saveSessionKeys(empCode, pair.privateKey, publicKeyJwk);
-    return { ok: true, created: true };
+    return { ok: true, created: true, hasRecoveryKey: !!(snap.exists && snap.data().wrappedRecoveryKey) };
+  }
+
+  function generateRecoveryCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = window.crypto.getRandomValues(new Uint8Array(20));
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      if (i > 0 && i % 4 === 0) out += '-';
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return 'TM-' + out;
+  }
+
+  const normRecoveryCode = code => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  async function setupRecoveryKey(db, empCode) {
+    if (!_privKey || _empCode !== empCode) {
+      throw new Error('Unlock your encrypted vault before generating a recovery key.');
+    }
+    const recoveryCode = generateRecoveryCode();
+    const wrappedRecoveryKey = await wrapPrivateKeyWithPassword(_privKey, normRecoveryCode(recoveryCode));
+    await db.collection('userKeys').doc(empCode).update({
+      wrappedRecoveryKey,
+      hasRecoveryKey: true,
+      recoveryUpdatedAt: new Date(),
+      updatedAt: new Date()
+    });
+    return { ok: true, recoveryCode };
+  }
+
+  async function hasRecoveryKey(db, empCode) {
+    try {
+      const snap = await db.collection('userKeys').doc(empCode).get();
+      return !!(snap.exists && snap.data().wrappedRecoveryKey);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function recoverWithCode(db, empCode, recoveryCode, currentPassword) {
+    const cleanCode = normRecoveryCode(recoveryCode);
+    if (!cleanCode || cleanCode.length < 16) throw new Error('Enter your full recovery key.');
+    if (!currentPassword) throw new Error('Enter your current sign-in password.');
+    const docRef = db.collection('userKeys').doc(empCode);
+    const snap = await docRef.get();
+    if (!snap.exists || !snap.data().wrappedRecoveryKey) {
+      throw new Error('No recovery key is configured for this account.');
+    }
+    const data = snap.data();
+    let priv;
+    try {
+      priv = await unwrapPrivateKeyWithPassword(data.wrappedRecoveryKey, cleanCode);
+    } catch (e) {
+      throw new Error('Invalid recovery key. Check every character and try again.');
+    }
+    const wrappedPrivateKey = await wrapPrivateKeyWithPassword(priv, currentPassword);
+    await docRef.update({
+      wrappedPrivateKey,
+      updatedAt: new Date()
+    });
+    await saveSessionKeys(empCode, priv, data.publicKeyJwk);
+    return { ok: true };
   }
 
   async function rewrapOnPasswordChange(db, empCode, newPassword) {
@@ -430,6 +495,9 @@
     isUnlocked,
     getPublicJwk,
     rewrapOnPasswordChange,
+    setupRecoveryKey,
+    hasRecoveryKey,
+    recoverWithCode,
     generateDek,
     wrapDekForRecipients,
     unwrapDekFromEnvelopes,
