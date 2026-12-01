@@ -123,13 +123,6 @@ input[type=checkbox]:focus-visible{box-shadow:0 0 0 3px var(--brand-s);border-co
 .seg button:last-child{border-right:0}.seg button:hover{background:#f1f5f6}
 .seg button[aria-pressed=true]{background:var(--brand);color:#fff}
 .kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:.92rem}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
-.checks{list-style:none;margin:0;padding:0}
-.checks li{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #eef1f3}
-.checks label{flex:1;display:flex;gap:10px;align-items:center;cursor:pointer}
-.checks input[type=checkbox]{width:18px;height:18px;accent-color:var(--brand)}
-.checks .done span{color:var(--muted);text-decoration:line-through}
-.checks .rm{border:0;background:transparent;color:var(--muted);cursor:pointer;opacity:0;font-size:1.1rem;transition:opacity .15s}
-.checks li:hover .rm,.checks .rm:focus-visible{opacity:1}
 .task-origin{display:inline-block;padding:1px 7px;border-radius:999px;background:var(--brand-s);color:var(--brand-d);font-size:.75rem;font-weight:700}
 .activity{list-style:none;margin:0;padding:0}.activity li{padding:9px 0;border-bottom:1px solid #eef1f3;font-size:.9rem}.activity small{display:block;margin-top:2px}
 .pbar{height:6px;border-radius:3px;background:#e4e9ec;overflow:hidden;margin:4px 0 8px}.pbar i{display:block;height:100%;width:0;background:var(--brand);transition:width .35s cubic-bezier(.2,.8,.2,1)}
@@ -203,7 +196,7 @@ button,input,select,textarea{-webkit-tap-highlight-color:transparent}
 .tick{background:transparent}.is-done .tick{color:var(--on-brand)}
 .prog,.pbar,.meter{background:var(--track)}
 .field input,.field select,.field textarea,.cell-in,.filters input,.filters select,.inline-add input,.seg button,.quick button,.plist{background:var(--surface)}
-.dfoot,.tile{background:var(--paper)}.checks li,.activity li,.tbl td,.tests li{border-color:var(--line)}
+.dfoot,.tile{background:var(--paper)}.activity li,.tbl td,.tests li{border-color:var(--line)}
 .notice{color:var(--info)}.sw span{background:var(--line2)}.sw span:after{background:#fff}
 .sk{background:linear-gradient(100deg,var(--soft) 30%,var(--hover) 50%,var(--soft) 70%) 0 0/200% 100%}
 .st-Pending{background:var(--soft);color:var(--muted)}
@@ -331,8 +324,6 @@ button,input,select,textarea{-webkit-tap-highlight-color:transparent}
 .tpl-recipients-pill{font-size:.8rem;color:var(--muted);font-weight:600}
 .tpl-card-title{font-size:1.02rem;font-weight:700;color:var(--ink);line-height:1.3}
 .tpl-card-desc{font-size:.84rem;color:var(--muted);line-height:1.4;white-space:pre-line}
-.tpl-card-steps{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
-.tpl-steps-list{list-style:disc;margin:4px 0 0 16px;padding:0;font-size:.82rem;color:var(--ink);display:grid;gap:2px}
 .tpl-rm-btn{position:absolute;top:10px;right:10px;color:var(--muted)}
 .tpl-rm-btn:hover{color:var(--bad)}
 
@@ -1002,11 +993,21 @@ function api(name, ...args) {
     }
   });
 }
-function forceLogout(msg) {
+function resetSessionState() {
   if (S.dashTimer) { clearInterval(S.dashTimer); S.dashTimer = 0; }
-  if (window.FirebaseBackend && window.FirebaseBackend.apiSignOut) window.FirebaseBackend.apiSignOut().catch(() => {});
+  S.token = ''; S.boot = null; S.data = { mine: null, team: null };
+  S.ackTasks = []; S.openId = ''; S.openTask = null; S.draft = {};
+  S.selected.mine.clear(); S.selected.team.clear();
   Object.keys(S.adminSel || {}).forEach(k => S.adminSel[k].clear());
-  S.token = ''; S.boot = null; store.del('tm.token'); closeDrawer(true); showLogin(msg);
+  S.admin = {}; S.dashboard = null; S.dashFilters = {}; S.dashSearch = ''; S.dashTaskQuery = '';
+  S.mailData = null; S.mailManagerCodes.clear(); S.mailManagerLoaded = false;
+  S.importMeta = null; S.importPreview = null; S.importResult = null; S.importFileName = '';
+  store.del('tm.token');
+}
+function forceLogout(msg) {
+  if (window.FirebaseBackend && window.FirebaseBackend.apiSignOut) window.FirebaseBackend.apiSignOut().catch(() => {});
+  resetSessionState();
+  closeDrawer(true); showLogin(msg);
 }
 
 /* ================= toasts + busy buttons ================= */
@@ -1551,9 +1552,50 @@ function paintDashboardOverview(box, d) {
   </div>`);
 }
 
+function dashTeamGridH(employees, q) {
+  const filtered = employees.filter(e => !q || (e.name + ' ' + e.code + ' ' + (e.role || '') + ' ' + (e.region || '')).toLowerCase().includes(q));
+  return filtered.length ? h`<div class="nx-grid-3">${filtered.map(x => {
+    const t = x.total || 1;
+    const pDone = Math.round((x.completed || 0) * 100 / t);
+    const pWork = Math.round((x.inProgress || 0) * 100 / t);
+    const pWait = Math.max(0, 100 - pDone - pWork);
+    return h`<div class="nx-staff-card">
+      <div class="nx-staff-top">
+        <span class="nx-avatar">${initials(x.name)}</span>
+        <div class="nx-staff-info">
+          <div class="nx-staff-name" title="${x.name}">${x.name}</div>
+          <div class="nx-staff-role">${x.code}${x.role ? ' · ' + x.role : ''}${x.region ? ' · ' + x.region : ''}</div>
+        </div>
+        ${x.overdue > 0 ? h`<span class="nx-pill rose">${x.overdue} late</span>` : x.loadBand === 'overloaded' ? h`<span class="nx-pill rose">Overloaded</span>` : x.loadBand === 'heavy' ? h`<span class="nx-pill amber">Heavy load</span>` : x.completed === x.total && x.total > 0 ? h`<span class="nx-pill emerald">All done</span>` : ''}
+      </div>
+      <div class="nx-staff-nums">
+        <div><b class="num">${x.total}</b><span>Total</span></div>
+        <div><b class="num" style="color:var(--nx-sky)">${x.open}</b><span>Active</span></div>
+        <div><b class="num" style="${x.overdue ? 'color:var(--nx-rose)' : ''}">${x.overdue}</b><span>Late</span></div>
+        <div><b class="num" style="color:var(--nx-emerald)">${x.completed}</b><span>Done</span></div>
+      </div>
+      <div>
+        <div class="nx-stack-bar" title="Finished ${pDone}% · Working ${pWork}% · Waiting ${pWait}%">
+          <i style="width:${pDone}%;background:var(--nx-emerald)"></i>
+          <i style="width:${pWork}%;background:var(--nx-sky)"></i>
+          <i style="width:${pWait}%;background:var(--nx-amber)"></i>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <small class="muted">${pDone}% finished</small>
+          <button type="button" class="btn sm ghost" style="padding:2px 8px;font-size:.82rem;min-height:28px" data-act="dashinspectemp" data-code="${x.code}">See tasks →</button>
+        </div>
+      </div>
+    </div>`;
+  })}</div>` : h`<div class="empty">No team members match "${S.dashSearch}".</div>`;
+}
+function paintDashboardTeamGrid(d) {
+  const grid = $('#dash-team-grid');
+  if (!grid) return false;
+  mount(grid, dashTeamGridH(d.byEmployee || [], (S.dashSearch || '').trim().toLowerCase()));
+  return true;
+}
 function paintDashboardTeam(box, d) {
   const employees = d.byEmployee || [], q = (S.dashSearch || '').trim().toLowerCase();
-  const filtered = employees.filter(e => !q || (e.name + ' ' + e.code + ' ' + (e.role || '') + ' ' + (e.region || '')).toLowerCase().includes(q));
   const totalOpen = employees.reduce((a, x) => a + (x.open || 0), 0);
   const lateStaff = employees.filter(x => (x.overdue || 0) > 0).length;
   const topFinishers = [...employees].filter(e => e.total > 0).sort((a, b) => (b.completed / b.total) - (a.completed / a.total) || b.completed - a.completed).slice(0, 4);
@@ -1591,42 +1633,10 @@ function paintDashboardTeam(box, d) {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           ${wl.overloadedCount ? h`<span class="nx-pill rose num">${wl.overloadedCount} overloaded</span>` : ''}
           ${wl.heavyCount ? h`<span class="nx-pill amber num">${wl.heavyCount} heavy</span>` : ''}
-          <input class="cell-in" style="max-width:240px" type="search" placeholder="Find person by name or code…" value="${S.dashSearch || ''}" data-in="dashsearch" maxlength="100">
+          <input id="dashsearch" class="cell-in" style="max-width:240px" type="search" placeholder="Find person by name or code…" value="${S.dashSearch || ''}" data-in="dashsearch" maxlength="100">
         </div>
       </div>
-      ${filtered.length ? h`<div class="nx-grid-3">${filtered.map(x => {
-        const t = x.total || 1;
-        const pDone = Math.round((x.completed || 0) * 100 / t);
-        const pWork = Math.round((x.inProgress || 0) * 100 / t);
-        const pWait = Math.max(0, 100 - pDone - pWork);
-        return h`<div class="nx-staff-card">
-          <div class="nx-staff-top">
-            <span class="nx-avatar">${initials(x.name)}</span>
-            <div class="nx-staff-info">
-              <div class="nx-staff-name" title="${x.name}">${x.name}</div>
-              <div class="nx-staff-role">${x.code}${x.role ? ' · ' + x.role : ''}${x.region ? ' · ' + x.region : ''}</div>
-            </div>
-            ${x.overdue > 0 ? h`<span class="nx-pill rose">${x.overdue} late</span>` : x.loadBand === 'overloaded' ? h`<span class="nx-pill rose">Overloaded</span>` : x.loadBand === 'heavy' ? h`<span class="nx-pill amber">Heavy load</span>` : x.completed === x.total && x.total > 0 ? h`<span class="nx-pill emerald">All done</span>` : ''}
-          </div>
-          <div class="nx-staff-nums">
-            <div><b class="num">${x.total}</b><span>Total</span></div>
-            <div><b class="num" style="color:var(--nx-sky)">${x.open}</b><span>Active</span></div>
-            <div><b class="num" style="${x.overdue ? 'color:var(--nx-rose)' : ''}">${x.overdue}</b><span>Late</span></div>
-            <div><b class="num" style="color:var(--nx-emerald)">${x.completed}</b><span>Done</span></div>
-          </div>
-          <div>
-            <div class="nx-stack-bar" title="Finished ${pDone}% · Working ${pWork}% · Waiting ${pWait}%">
-              <i style="width:${pDone}%;background:var(--nx-emerald)"></i>
-              <i style="width:${pWork}%;background:var(--nx-sky)"></i>
-              <i style="width:${pWait}%;background:var(--nx-amber)"></i>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-              <small class="muted">${pDone}% finished</small>
-              <button type="button" class="btn sm ghost" style="padding:2px 8px;font-size:.82rem;min-height:28px" data-act="dashinspectemp" data-code="${x.code}">See tasks →</button>
-            </div>
-          </div>
-        </div>`;
-      })}</div>` : h`<div class="empty">No team members match "${S.dashSearch}".</div>`}
+      <div id="dash-team-grid">${dashTeamGridH(employees, q)}</div>
     </section>
 
     ${S.boot.user.isAdmin && (d.byNazim || []).length ? h`
@@ -1961,11 +1971,42 @@ function paintDashboardAreas(box, d) {
   </div>`);
 }
 
+function dashTaskRowsH(visibleRows, active) {
+  return visibleRows.length ? h`<div style="display:grid;gap:8px">${visibleRows.map(t => h`<button type="button" class="nx-task-row" data-act="open" data-id="${t.TaskID}">
+    <div class="nx-mini-main">
+      <div class="nx-mini-title">${t.DecryptLocked ? IC.lock : ''}${t.DecryptLocked ? ' ' : ''}${t.Title}</div>
+      <div class="nx-mini-sub" style="white-space:normal;display:flex;gap:6px 12px;flex-wrap:wrap;margin-top:4px">
+        ${t.Priority && t.Priority !== 'Normal' ? priBadge(t.Priority) : ''}
+        <span class="task-origin">${taskOrigin(t)}</span>
+        <span>${t.AssignedToName} (${t.AssignedTo})</span>
+        <span>${t.Region}${t.Division ? ' / ' + t.Division : ''}</span>
+        <span style="${t.Overdue ? 'color:var(--nx-rose);font-weight:700' : ''}">${t.Due ? (t.Overdue ? 'Late · Due ' : 'Due ') + fmtDate(t.Due) : 'No due date'}</span>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex:none">
+      ${t.NeedsAck ? h`<span class="nx-pill amber">Waiting confirm</span>` : ''}
+      <span class="st ${stClass(t.Status)}">${t.Status}</span>
+    </div>
+  </button>`)}</div>` : h`<div class="empty"><b>No tasks match here</b><span>Try switching the status filter above or clearing your search.</span>${active ? h`<p><button type="button" class="btn sm" data-act="dashkpi" data-status="">Show all tasks</button></p>` : ''}</div>`;
+}
+function filterDashTasks(d) {
+  const rows = (d.drilldown && d.drilldown.tasks) || [];
+  const q = (S.dashTaskQuery || '').trim().toLowerCase();
+  return q ? rows.filter(t => (t.Title + ' ' + t.AssignedToName + ' ' + t.AssignedTo + ' ' + t.Region + ' ' + t.Division).toLowerCase().includes(q)) : rows;
+}
+function paintDashboardTaskRows(d) {
+  const listEl = $('#dash-task-list'), subEl = $('#dash-task-sub');
+  if (!listEl) return false;
+  const total = (d.drilldown && d.drilldown.total) || 0, visibleRows = filterDashTasks(d);
+  if (subEl) subEl.textContent = `${total} task${total === 1 ? '' : 's'} total${S.dashTaskQuery && S.dashTaskQuery.trim() ? ' · ' + visibleRows.length + ' shown for "' + S.dashTaskQuery.trim() + '"' : ''}`;
+  mount(listEl, dashTaskRowsH(visibleRows, S.dashFilters.status || ''));
+  return true;
+}
 function paintDashboardTasks(box, d) {
   const active = S.dashFilters.status || '', c = d.counts || {}, rows = (d.drilldown && d.drilldown.tasks) || [];
   const total = (d.drilldown && d.drilldown.total) || 0;
-  const q = (S.dashTaskQuery || '').trim().toLowerCase();
-  const visibleRows = q ? rows.filter(t => (t.Title + ' ' + t.AssignedToName + ' ' + t.AssignedTo + ' ' + t.Region + ' ' + t.Division).toLowerCase().includes(q)) : rows;
+  const q = (S.dashTaskQuery || '').trim();
+  const visibleRows = filterDashTasks(d);
 
   const pill = (status, label, count, extra) => h`<button type="button" class="nx-fpill ${extra || ''}" data-act="dashkpi" data-status="${status}" aria-pressed="${active === status}">${label} <span class="num">(${count == null ? 0 : count})</span></button>`;
 
@@ -1973,9 +2014,9 @@ function paintDashboardTasks(box, d) {
     <div class="nx-card-head">
       <div>
         <h3>${active ? (active === 'Overdue' ? 'Late Tasks' : active === 'Pending' ? 'Waiting Start' : active === 'In Progress' ? 'Working Now' : 'Finished Tasks') : 'All Matching Tasks'}</h3>
-        <small>${total} task${total === 1 ? '' : 's'} total${q ? ' · ' + visibleRows.length + ' shown for "' + S.dashTaskQuery + '"' : ''}</small>
+        <small id="dash-task-sub">${total} task${total === 1 ? '' : 's'} total${q ? ' · ' + visibleRows.length + ' shown for "' + q + '"' : ''}</small>
       </div>
-      <input class="cell-in" style="max-width:250px" type="search" placeholder="Search loaded tasks…" value="${S.dashTaskQuery || ''}" data-in="dashtasksearch" maxlength="100">
+      <input id="dashtasksearch" class="cell-in" style="max-width:250px" type="search" placeholder="Search loaded tasks…" value="${S.dashTaskQuery || ''}" data-in="dashtasksearch" maxlength="100">
     </div>
 
     <div class="nx-filter-pills">
@@ -1986,22 +2027,7 @@ function paintDashboardTasks(box, d) {
       ${pill('Completed', 'Finished', c.Completed)}
     </div>
 
-    ${visibleRows.length ? h`<div style="display:grid;gap:8px">${visibleRows.map(t => h`<button type="button" class="nx-task-row" data-act="open" data-id="${t.TaskID}">
-      <div class="nx-mini-main">
-        <div class="nx-mini-title">${t.DecryptLocked ? IC.lock : ''}${t.DecryptLocked ? ' ' : ''}${t.Title}</div>
-        <div class="nx-mini-sub" style="white-space:normal;display:flex;gap:6px 12px;flex-wrap:wrap;margin-top:4px">
-          ${t.Priority && t.Priority !== 'Normal' ? priBadge(t.Priority) : ''}
-          <span class="task-origin">${taskOrigin(t)}</span>
-          <span>${t.AssignedToName} (${t.AssignedTo})</span>
-          <span>${t.Region}${t.Division ? ' / ' + t.Division : ''}</span>
-          <span style="${t.Overdue ? 'color:var(--nx-rose);font-weight:700' : ''}">${t.Due ? (t.Overdue ? 'Late · Due ' : 'Due ') + fmtDate(t.Due) : 'No due date'}</span>
-        </div>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;flex:none">
-        ${t.NeedsAck ? h`<span class="nx-pill amber">Waiting confirm</span>` : ''}
-        <span class="st ${stClass(t.Status)}">${t.Status}</span>
-      </div>
-    </button>`)}</div>` : h`<div class="empty"><b>No tasks match here</b><span>Try switching the status filter above or clearing your search.</span>${active ? h`<p><button type="button" class="btn sm" data-act="dashkpi" data-status="">Show all tasks</button></p>` : ''}</div>`}
+    <div id="dash-task-list">${dashTaskRowsH(visibleRows, active)}</div>
 
     ${d.drilldown && d.drilldown.hasMore ? h`<div style="text-align:center;margin-top:4px"><button type="button" class="btn primary" data-act="dashmore" data-busy="Loading">Show more tasks (${total - rows.length} left)</button></div>` : ''}
   </section>`);
@@ -2711,9 +2737,11 @@ async function loadTaskHistory(id) {
   } catch (e) { if (!e.auth && S.openId === id) mount($('#d-history'), h`<h3>Activity</h3><p class="muted">Could not load task history: ${e.message}</p>`); }
 }
 function promptReopen(t, status) {
+  const lockPending = !t.SelfAssigned && !t.CanManage && !!t.ReceivedAt;
+  const initStatus = lockPending ? 'In Progress' : (status === 'In Progress' ? 'In Progress' : 'Pending');
   openDrawer(dheadH('Reopen task', t.TaskID), h`<form id="reopenForm" data-form="reopentask" data-id="${t.TaskID}">
     <div class="notice warn" style="margin-bottom:14px">Reopening this task requires a reason. An email will be sent to ${t.AssignedToName}.</div>
-    <label class="field"><span>New status</span><select id="reopen-status"><option value="Pending" ${status === 'Pending' ? 'selected' : ''}>Pending</option><option value="In Progress" ${status === 'In Progress' ? 'selected' : ''}>In progress</option></select></label>
+    <label class="field"><span>New status</span><select id="reopen-status">${!lockPending ? h`<option value="Pending" ${initStatus === 'Pending' ? 'selected' : ''}>Pending</option>` : ''}<option value="In Progress" ${initStatus === 'In Progress' ? 'selected' : ''}>In progress</option></select></label>
     <label class="field"><span>Reason for reopening</span><textarea id="reopen-remark" maxlength="1000" required placeholder="Explain what needs more work"></textarea></label>
     <div id="reopen-err" class="notice bad" role="alert" hidden></div></form>`,
     h`<button class="btn" data-act="cancelreopen" data-id="${t.TaskID}">Cancel</button><button class="btn primary" data-act="submitform" data-f="reopenForm" data-busy="Reopening">Reopen task</button>`);
@@ -2978,6 +3006,7 @@ function selectedTargets() {
   return targets;
 }
 
+const tplAllowsRole = (t, role) => !!(t && (t.all || !t.roles || !t.roles.length || t.roles.indexOf(String(role || '')) >= 0));
 function selectedTemplateEntries() {
   const targets = selectedTargets(), entries = [], warnings = [];
   const list = TPL.list || [];
@@ -2987,9 +3016,13 @@ function selectedTemplateEntries() {
     set.forEach(id => {
       const template = list.find(t => t.id === id);
       if (!template) { warnings.push('A selected template is no longer available.'); return; }
-      let recipients = targets.filter(p => p.r === roleKey);
-      if (!recipients.length || roleKey === 'general' || roleKey === 'all' || template.all || !template.roles.length) {
-        recipients = targets.length ? targets : [];
+      const recipients = (roleKey === 'general' || roleKey === 'all')
+        ? targets.filter(p => tplAllowsRole(template, p.r))
+        : targets.filter(p => p.r === roleKey && tplAllowsRole(template, p.r));
+      if (targets.length && !recipients.length) {
+        const allowed = (template.roles && template.roles.length) ? template.roles.join(', ') : roleKey;
+        warnings.push(`Template "${template.title}" is only for ${allowed} and does not apply to the selected recipient(s).`);
+        return;
       }
       recipients.forEach(p => entries.push({ role: p.r || roleKey, id, template, target: p }));
     });
@@ -3227,14 +3260,12 @@ function paintTemplates() {
   targets.forEach(p => { if (p && p.r) (byRole[p.r] = byRole[p.r] || []).push(p); });
   const targetRoles = Object.keys(byRole).sort();
 
-  const renderedIds = new Set();
   const groupsToRender = [];
 
   if (targetRoles.length) {
     targetRoles.forEach(role => {
-      const matching = list.filter(t => (t.all || !t.roles.length || t.roles.indexOf(role) >= 0) && matchQ(t));
+      const matching = list.filter(t => tplAllowsRole(t, role) && matchQ(t));
       if (matching.length) {
-        matching.forEach(t => renderedIds.add(t.id));
         groupsToRender.push({
           roleKey: role,
           title: role,
@@ -3243,20 +3274,20 @@ function paintTemplates() {
         });
       }
     });
-  }
-
-  const otherTpls = list.filter(t => !renderedIds.has(t.id) && matchQ(t));
-  if (otherTpls.length) {
-    groupsToRender.push({
-      roleKey: 'general',
-      title: targetRoles.length ? 'Other Available Templates' : 'Available Templates',
-      subtitle: otherTpls.length + (otherTpls.length === 1 ? ' template' : ' templates'),
-      templates: otherTpls
-    });
+  } else {
+    const availTpls = list.filter(t => matchQ(t));
+    if (availTpls.length) {
+      groupsToRender.push({
+        roleKey: 'general',
+        title: 'Available Templates',
+        subtitle: availTpls.length + (availTpls.length === 1 ? ' template' : ' templates'),
+        templates: availTpls
+      });
+    }
   }
 
   if (!groupsToRender.length) {
-    mount(box, h`<div class="muted" style="padding:10px;text-align:center;font-size:.84rem">${q ? 'No templates match your search.' : 'No templates match current roles.'}</div>`);
+    mount(box, h`<div class="muted" style="padding:10px;text-align:center;font-size:.84rem">${q ? 'No templates match your search.' : 'No templates match the selected role(s).'}</div>`);
   } else {
     mount(box, h`${groupsToRender.map(g => {
       return h`<div class="tpl-group">
@@ -3432,11 +3463,11 @@ async function changePassword(form) {
 }
 async function signOut(all, btn) {
   const go = async () => {
-    if (S.dashTimer) { clearInterval(S.dashTimer); S.dashTimer = 0; }
     if (!all && window.FirebaseBackend && window.FirebaseBackend.apiSignOut) {
       await window.FirebaseBackend.apiSignOut().catch(() => {});
     }
-    S.token = ''; S.boot = null; S.data = { mine: null, team: null }; store.del('tm.token'); closeDrawer(true); showLogin();
+    resetSessionState();
+    closeDrawer(true); showLogin();
   };
   if (!all) return go();
   await busy(btn, async () => { try { await api('apiSignOutEverywhere', S.token); await go(); } catch (e) { if (!e.auth) toast(e.message, true); } });
@@ -4409,7 +4440,7 @@ async function adminSettings() {
     <label class="field"><span>App name</span><input id="APP_NAME" value="${s.APP_NAME}" maxlength="60" required></label>
     <div class="two"><label class="field"><span>Send reminders at</span><select id="DAILY_RUN_HOUR">${hours.map(x => h`<option value="${x[0]}" ${Number(s.DAILY_RUN_HOUR) === x[0] ? 'selected' : ''}>${x[1]}</option>`)}</select></label>
     <label class="field"><span>Stay signed in for</span><select id="SESSION_DAYS">${[1, 7, 14, 30, 60, 90, 180].map(d => h`<option value="${d}" ${Number(s.SESSION_DAYS) === d ? 'selected' : ''}>${d === 1 ? '1 day' : d + ' days'}</option>`)}</select><small class="hint">Anyone who uses the app regularly stays signed in.</small></label></div>
-    <div class="two">${num('MIN_PASSWORD_LENGTH', 'Minimum password length', '', 6, 32)}${num('ARCHIVE_AFTER_DAYS', 'Archive tasks older than (days)', 'Moves completed tasks to TaskArchive during daily run', 7, 365)}</div>
+    <div class="two">${num('MIN_PASSWORD_LENGTH', 'Minimum password length', '', 6, 32)}${num('ARCHIVE_AFTER_DAYS', 'Archive tasks older than (days)', 'Moves older completed tasks to taskArchive and monthly rollups', 7, 365)}</div>
     <div class="two">${num('MAX_URGENT_TASKS', 'Max Urgent tasks per employee', 'Open limit (Nazim/Admin to employee only)', 1, 20)}${num('MAX_HIGH_TASKS', 'Max High tasks per employee', 'Open limit (Nazim/Admin to employee only)', 1, 30)}</div>
     <div class="two">${num('MAX_NORMAL_TASKS', 'Max Normal tasks per employee', '0 = unlimited', 0, 200)}${num('MAX_LOW_TASKS', 'Max Low tasks per employee', '0 = unlimited', 0, 200)}</div>
     <div class="two"><label class="field"><span>Email greeting</span><input id="EMAIL_GREETING" value="${s.EMAIL_GREETING || 'Salam,'}" maxlength="100" required><small class="hint">e.g. Salam, or Dear,</small></label><label class="field"><span>Email sign-off</span><input id="EMAIL_SIGN_OFF" value="${s.EMAIL_SIGN_OFF || 'Jazakallahu Khaira!'}" maxlength="100" required><small class="hint">e.g. Jazakallahu Khaira! or Best regards,</small></label></div>
@@ -4436,7 +4467,7 @@ async function saveSettings(form) {
 }
 
 function adminSystem() {
-  mount($('#adm'), h`<div class="panel"><h3>System check</h3><p class="muted">Tests the rules, your sheets, people, timers and mail, then walks through a real task with temporary test people (removed afterwards). Takes about 10 to 30 seconds.</p>
+  mount($('#adm'), h`<div class="panel"><h3>System check</h3><p class="muted">Tests Firebase Auth, App Check, Firestore rules, encryption keys, and email relay, then walks through a real task with temporary test accounts (removed afterwards). Takes about 10 to 30 seconds.</p>
     <div class="actions"><button class="btn primary" data-act="runtest" data-full="1" data-busy="Checking">Run full check</button><button class="btn" data-act="runtest" data-busy="Checking">Quick check (no test data)</button><button class="btn" data-act="repair" data-busy="Repairing">Repair setup</button></div><div id="sys-out" style="margin-top:16px"></div></div>
     <div class="panel"><h3>Demo data</h3><p class="muted">Creates four demo people and eight sample tasks so you can try the app. Demo password: <b>Demo@12345</b>. Remove them before real use.</p>
     <div class="actions"><button class="btn" data-act="demo" data-m="make" data-busy="Creating">Create demo data</button><button class="btn danger" data-act="demo" data-m="remove" data-busy="Removing">Remove demo data</button></div></div>`);
@@ -4655,7 +4686,13 @@ const ACT = {
   opencmd: () => openCommandPalette(),
   closecmd: (el, e) => { if (e.target === el) closeCommandPalette(); },
   cmdpick: el => { const item = CMD_ITEMS[Number(el.dataset.i)]; closeCommandPalette(); if (item && item.run) item.run(); },
-  tick: el => { const t = findTask(el.dataset.id); if (t) setStatus(t, t.Status === 'Completed' ? 'Pending' : 'Completed'); },
+  tick: el => {
+    const t = findTask(el.dataset.id);
+    if (!t) return;
+    if (t.NeedsAck) return confirmAckTasks([t.TaskID], el);
+    const lockPending = !t.SelfAssigned && !t.CanManage && !!t.ReceivedAt;
+    setStatus(t, t.Status === 'Completed' ? (lockPending ? 'In Progress' : 'Pending') : 'Completed');
+  },
   status: el => { const t = S.openTask; if (t) setStatus(t, el.dataset.s); },
   chip: el => { const sc = S.view, f = S.filters[sc], k = el.dataset.k; delete f.status; delete f.overdue; if (k === 'over') f.overdue = true; else if (k !== 'all') f.status = k; renderChips(sc); loadList(sc, { silent: true }); },
   clear: () => { S.filters[S.view] = {}; renderTasksShell(S.view); loadList(S.view, { silent: true }); },
@@ -4721,7 +4758,6 @@ const ACT = {
   },
   submitform: el => { const f = document.getElementById(el.dataset.f); if (f) { f._btn = el; f.requestSubmit ? f.requestSubmit() : f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); } },
   due: el => { if ($('#n-due')) { $('#n-due').value = addDays(Number(el.dataset.d)); paintDraftPreview(); } },
-  addtasktitle: () => addTaskTitle(),
   rmtasktitle: el => { S.draft.tasks.splice(Number(el.dataset.i), 1); paintDraft(); },
   rmtasktitlebyname: el => {
     const t = el.dataset.t;
@@ -4747,15 +4783,6 @@ const ACT = {
   },
   acktask: el => confirmAckTasks([el.dataset.id], el),
   ackall: el => confirmAckTasks((S.ackTasks || []).map(t => t.TaskID), el),
-  userrecentdue: el => {
-    const v = el.dataset.val;
-    if (!v) return;
-    const inp = $('#n-due');
-    if (inp) {
-      inp.value = v;
-      paintDraftPreview();
-    }
-  },
   toggleeditdue: () => {
     const box = $('#d-due-edit-box');
     if (box) {
@@ -5096,7 +5123,6 @@ const ACT = {
   runtest: el => busy(el, async () => { mount($('#sys-out'), h`<div class="notice">Running checks. Please keep this page open…</div>`); try { paintTests(await api('apiRunSelfTest', S.token, !!el.dataset.full)); } catch (e) { mount($('#sys-out'), h`<div class="notice bad">${e.message}</div>`); } }),
   repair: el => busy(el, async () => { try { const r = await api('apiRepair', S.token); toast(r.repaired.length ? 'Repaired: ' + r.repaired.join('; ') : 'Nothing needed fixing.'); } catch (e) { if (!e.auth) toast(e.message, true); } }),
   demo: el => busy(el, async () => { try { const r = await api('apiDemoData', S.token, el.dataset.m); toast(el.dataset.m === 'make' ? 'Demo data created. Password: ' + r.password : 'Demo data removed.'); } catch (e) { if (!e.auth) toast(e.message, true); } }),
-  shortcuts: () => openShortcutsModal(),
   sendpwreset: el => {
     const code = el.dataset.c;
     busy(el, async () => {
@@ -5203,7 +5229,7 @@ document.addEventListener('keydown', e => {
     if (S.token && S.boot) { e.preventDefault(); newTask(); return; }
   }
   if (e.key === '/' && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
-    const sInp = $('input[data-k="search"]') || $('#dashsearch') || $('input[type="search"]') || $('#qa-t');
+    const sInp = $('input[data-k="search"]') || $('#dashsearch') || $('#dashtasksearch') || $('input[type="search"]') || $('#qa-t');
     if (sInp && sInp.offsetParent !== null) {
       e.preventDefault();
       sInp.focus();
@@ -5216,7 +5242,7 @@ document.addEventListener('keydown', e => {
     openShortcutsModal();
     return;
   }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.row,.tbl tr.click,.cal-cell')) { e.preventDefault(); e.target.click(); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.row,.tbl tr.click,.cal-cell,.kb-card,.imp-drop')) { e.preventDefault(); e.target.click(); return; }
   if (e.key === 'Enter' && e.target.id === 'n-taskTitle') { e.preventDefault(); addTaskTitle(); }
 });
 const applyFilter = debounce((scope) => loadList(scope, { silent: true }), 300);
@@ -5228,8 +5254,8 @@ document.addEventListener('input', e => {
   else if (el.dataset.in === 'pick') { const box = el.closest('.picker'); $('.pval', box).value = ''; pickerShow(box); }
   else if (el.dataset.in === 'peopleq') { S.admin.q = el.value; paintPeople(); }
   else if (el.dataset.in === 'mailmanagerq') { S.mailManagerSearch = el.value; paintMailManagers(); }
-  else if (el.dataset.in === 'dashsearch') { S.dashSearch = el.value; const b = $('#dashboard-content'); if (b && S.dashboard && S.dashTab === 'team') paintDashboardTeam(b, S.dashboard); }
-  else if (el.dataset.in === 'dashtasksearch') { S.dashTaskQuery = el.value; const b = $('#dashboard-content'); if (b && S.dashboard && S.dashTab === 'tasks') paintDashboardTasks(b, S.dashboard); }
+  else if (el.dataset.in === 'dashsearch') { S.dashSearch = el.value; if (S.dashboard && S.dashTab === 'team' && !paintDashboardTeamGrid(S.dashboard)) { const b = $('#dashboard-content'); if (b) paintDashboardTeam(b, S.dashboard); } }
+  else if (el.dataset.in === 'dashtasksearch') { S.dashTaskQuery = el.value; if (S.dashboard && S.dashTab === 'tasks' && !paintDashboardTaskRows(S.dashboard)) { const b = $('#dashboard-content'); if (b) paintDashboardTasks(b, S.dashboard); } }
   else if (el.id === 'n-people-search') paintAssignees();
   else if (el.id === 'n-tpl-search') paintTemplates();
   else if (el.id === 'n-taskTitle') applyDraftPreview();
