@@ -88,25 +88,8 @@ const taskOrigin = t => t.SelfAssigned ? 'Personal task' : (t.GivenByNazim ? 'As
 const safeTaskTitle = t => t.DecryptLocked ? 'Confidential task (locked)' : t.Title;
 
 /* ================= Inline Custom Calendar Picker (from New Ui) ================= */
-function dateFieldH(id, label, ymdValue, allowEmpty) {
-  const dmy = ymdValue ? toDmy(ymdValue) : '';
-  return h`<div class="field date-field" id="${id}-wrap">
-    <label for="${id}">${label}${allowEmpty ? h` <small class="muted">(optional)</small>` : ''}</label>
-    <div class="date-input">
-      <input id="${id}" type="text" value="${dmy}" placeholder="DD/MM/YYYY" autocomplete="off" ${allowEmpty ? '' : 'required'} aria-describedby="${id}-err">
-      <button type="button" class="calendar-trigger" data-calbtn="${id}" aria-label="Choose due date" aria-controls="${id}-cal" aria-expanded="false">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4m8-4v4m-12 3h16"/></svg>
-      </button>
-    </div>
-    <div class="quick-dates" role="group" aria-label="Quick due date">
-      <button class="shortcut" type="button" data-qdays="0">Today</button>
-      <button class="shortcut" type="button" data-qdays="1">Tomorrow</button>
-      <button class="shortcut" type="button" data-qdays="2">In 2 days</button>
-      <button class="shortcut" type="button" data-qdays="7">Next week</button>
-      ${allowEmpty ? h`<button class="shortcut" type="button" data-qclear="1">No due date</button>` : ''}
-    </div>
-    <small class="field-err" id="${id}-err"></small>
-    <div id="${id}-cal" class="calendar-pop" role="group" aria-label="Choose due date" hidden>
+function dateCalPopH(id) {
+  return h`<div id="${id}-cal" class="calendar-pop" role="group" aria-label="Choose due date" hidden>
       <div class="monthbar">
         <strong id="${id}-mname" aria-live="polite"></strong>
         <div class="actions" style="gap:4px">
@@ -121,9 +104,38 @@ function dateFieldH(id, label, ymdValue, allowEmpty) {
         <button class="shortcut" type="button" data-caldays="1">Tomorrow</button>
         <button class="shortcut" type="button" data-caldays="2">In 2 days</button>
         <button class="shortcut" type="button" data-caldays="7">Next week</button>
-        ${allowEmpty ? h`<button class="shortcut" type="button" data-calclear="1">No due date</button>` : ''}
       </div>
+    </div>`;
+}
+function dateFieldH(id, label, ymdValue, opt) {
+  const dmy = toDmy(ymdValue || todayKey());
+  if (opt && opt.compact) {
+    return h`<div class="date-field qa-date" id="${id}-wrap">
+      <div class="date-input">
+        <input id="${id}" type="text" value="${dmy}" placeholder="DD/MM/YYYY" autocomplete="off" required aria-label="${label || 'Due date'}">
+        <button type="button" class="calendar-trigger" data-calbtn="${id}" aria-label="Choose due date" aria-controls="${id}-cal" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4m8-4v4m-12 3h16"/></svg>
+        </button>
+      </div>
+      ${dateCalPopH(id)}
+    </div>`;
+  }
+  return h`<div class="field date-field" id="${id}-wrap">
+    <label for="${id}">${label}</label>
+    <div class="date-input">
+      <input id="${id}" type="text" value="${dmy}" placeholder="DD/MM/YYYY" autocomplete="off" required aria-describedby="${id}-err">
+      <button type="button" class="calendar-trigger" data-calbtn="${id}" aria-label="Choose due date" aria-controls="${id}-cal" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4m8-4v4m-12 3h16"/></svg>
+      </button>
     </div>
+    <div class="quick-dates" role="group" aria-label="Quick due date">
+      <button class="shortcut" type="button" data-qdays="0">Today</button>
+      <button class="shortcut" type="button" data-qdays="1">Tomorrow</button>
+      <button class="shortcut" type="button" data-qdays="2">In 2 days</button>
+      <button class="shortcut" type="button" data-qdays="7">Next week</button>
+    </div>
+    <small class="field-err" id="${id}-err"></small>
+    ${dateCalPopH(id)}
   </div>`;
 }
 function bindDatePicker(id, onPick) {
@@ -142,8 +154,6 @@ function bindDatePicker(id, onPick) {
       const target = addDaysKey(baseYmd, Number(b.dataset.qdays));
       b.setAttribute('aria-pressed', String(curYmd === target));
     });
-    const qclr = $('[data-qclear]', wrap);
-    if (qclr) qclr.setAttribute('aria-pressed', String(!inp.value.trim()));
   }
   function draw() {
     const y = cursor.getFullYear(), m = cursor.getMonth(), first = new Date(y, m, 1);
@@ -214,11 +224,7 @@ function bindDatePicker(id, onPick) {
     }
   };
   $$('[data-qdays]', wrap).forEach(b => { b.onclick = () => pickOffset(b.dataset.qdays, true); });
-  const qClr = $('[data-qclear]', wrap);
-  if (qClr) qClr.onclick = () => choose(null, true);
   $$('[data-caldays]', cal).forEach(b => { b.onclick = () => pickOffset(b.dataset.caldays, false); });
-  const clr = $('[data-calclear]', cal);
-  if (clr) clr.onclick = () => choose(null, false);
   wrap._calHide = () => { if (!cal.hidden) hide(false); };
   syncQuickChips();
 }
@@ -244,7 +250,7 @@ const S = {
   mailTab: 'Summaries', mailData: null, mailManagerSearch: '', mailManagers: [], mailManagerCodes: new Set(), mailManagerLoaded: false,
   adminTab: 'overview', admin: {},
   importType: 'people', importMeta: null, importPreview: null, importResult: null, importFileName: '',
-  pick: {}, quickDueDays: '0'
+  pick: {}, quickDue: ''
 };
 const AUTH_ERR_CODES = new Set(['AUTH_REQUIRED', 'ACCOUNT_INACTIVE', 'SESSION_EXPIRED']);
 const isAuthError = obj => !!(obj && AUTH_ERR_CODES.has(obj.errCode || obj.code));
@@ -326,7 +332,7 @@ function resetSessionState() {
   Object.keys(S.adminSel).forEach(k => S.adminSel[k].clear());
   S.dashboard = null; S.dashFilters = {}; S.mailData = null;
   S.mailManagers = []; S.mailManagerCodes = new Set(); S.mailManagerLoaded = false;
-  S.admin = {}; S.importPreview = null; S.importResult = null;
+  S.admin = {}; S.importPreview = null; S.importResult = null; S.quickDue = '';
 }
 function forceLogout(msg) {
   resetSessionState(); closeDrawer(true); closeCommandPalette();
@@ -838,7 +844,7 @@ function openSelfTaskDrawer() {
   const u = S.boot && S.boot.user; if (!u) return;
   openDrawer(dheadH('New personal task', u.EmpName), h`<form id="selfTaskForm" data-form="createself" class="stack">
     <label class="field m-0"><span>Task title</span><input id="st-title" type="text" maxlength="200" required autofocus placeholder="What do you need to do?"></label>
-    ${dateFieldH('st-due', 'Due date', todayKey(), false)}
+    ${dateFieldH('st-due', 'Due date', todayKey())}
     <label class="field m-0"><span>Instructions <small class="muted">(optional)</small></span><textarea id="st-desc" maxlength="2000" placeholder="Add notes or checklist details…"></textarea></label>
     <label class="field m-0"><span>Priority</span><select id="st-prio"><option value="Normal" selected>Normal</option><option value="Low">Low</option></select><small class="hint">Personal tasks use Normal or Low priority.</small></label>
     <div id="st-tpl-wrap" hidden><span style="font-size:14px;font-weight:600;display:block;margin-bottom:6px">Or pick from your templates</span><div id="st-tpl-list"></div></div>
@@ -991,12 +997,7 @@ function renderMyTasks(movedId) {
     </section>
     <form class="quickadd" data-form="quickadd">
       <input id="qa-t" type="text" placeholder="Quick capture a personal task…" maxlength="200" required aria-label="Quick capture a personal task">
-      <select id="qa-due" aria-label="Due date">
-        <option value="0" ${S.quickDueDays === '0' ? 'selected' : ''}>Today</option>
-        <option value="1" ${S.quickDueDays === '1' ? 'selected' : ''}>Tomorrow</option>
-        <option value="2" ${S.quickDueDays === '2' ? 'selected' : ''}>In 2 days</option>
-        <option value="7" ${S.quickDueDays === '7' ? 'selected' : ''}>Next week</option>
-      </select>
+      ${dateFieldH('qa-due', 'Due date', S.quickDue || todayKey(), { compact: true })}
       <button type="submit" class="btn" data-busy="Adding">+ Quick add</button>
     </form>
     <div class="row">
@@ -1008,6 +1009,7 @@ function renderMyTasks(movedId) {
       </div>
     </div>
     <div id="mine-results"></div>`);
+  bindDatePicker('qa-due', ymd => { if (ymd) S.quickDue = ymd; });
   paintMyResults(movedId);
 }
 function paintMyResults(movedId) {
@@ -1147,7 +1149,7 @@ function editTaskDrawer(id) {
   openDrawer(dheadH('Edit task', t.TaskID), h`<form id="editTaskForm" data-form="savetask" data-id="${t.TaskID}">
     <label class="field"><span>Title</span><input id="et-title" value="${t.Title}" maxlength="200" required autofocus></label>
     <label class="field"><span>Assigned to</span><select id="et-to">${assignable.map(p => h`<option value="${p.c}" ${p.c === t.AssignedTo ? 'selected' : ''}>${p.n} (${p.c})</option>`)}</select></label>
-    ${dateFieldH('et-due', 'Due date', t.Due, true)}
+    ${dateFieldH('et-due', 'Due date', t.Due || todayKey())}
     <label class="field"><span>Priority</span><select id="et-prio">${prios.map(pr => h`<option value="${pr}" ${pr === (t.Priority || 'Normal') ? 'selected' : ''}>${pr}</option>`)}</select>${!allowHigh ? h`<small class="hint">Urgent and High priorities are only available for team assignments.</small>` : ''}</label>
     <label class="field"><span>Instructions <small class="muted">(optional)</small></span><textarea id="et-desc" maxlength="2000">${t.Description || ''}</textarea></label>
     <div id="et-err" class="notice bad" role="alert" hidden></div>
@@ -1159,7 +1161,7 @@ async function saveTaskEdit(form, btn) {
   const id = form.dataset.id, title = $('#et-title').value.trim(), dueRaw = $('#et-due').value.trim();
   const due = dueRaw ? parseDmyOrYmd(dueRaw) : '';
   if (!title) { err.textContent = 'Enter a task title.'; err.hidden = false; return; }
-  if (dueRaw && !due) { err.textContent = 'Enter a valid due date as DD/MM/YYYY.'; err.hidden = false; return; }
+  if (!due) { err.textContent = 'Enter a valid due date as DD/MM/YYYY.'; err.hidden = false; return; }
   await busy(btn, async () => {
     try {
       const r = await api('apiUpdateTask', S.token, id, { title, description: $('#et-desc').value.trim(), dueDate: due, assignedTo: $('#et-to').value, priority: $('#et-prio').value });
@@ -1477,22 +1479,22 @@ function openAssignDrawer() {
   if (!allowHigh && (d.priority === 'Urgent' || d.priority === 'High')) d.priority = 'Normal';
   const prios = allowHigh ? ['Low', 'Normal', 'High', 'Urgent'] : ['Low', 'Normal'];
 
-  openDrawer(dheadH('Assign task', 'Choose recipients and task details'), h`<div id="assignDrawerForm" class="stack">
-    <section class="box" style="margin:0;padding:14px">
-      <div class="row" style="margin:0 0 10px">
+  openDrawer(dheadH('Assign task', 'Choose recipients and task details'), h`<div id="assignDrawerForm" class="assign-form">
+    <section class="assign-sec">
+      <div class="assign-sec-head">
         <h3 id="as-rec-head">1. Recipients (${d.assignees.size} selected)</h3>
         <div class="actions">
           <button type="button" class="btn sm" id="as-selall-btn" data-act="as-selall">Select all</button>
           <button type="button" class="btn sm" data-act="as-selnone">Clear</button>
         </div>
       </div>
-      <input type="search" id="as-pq" placeholder="Search employee by name or code…" value="${d.searchPeople}" aria-label="Search employees" style="margin-bottom:8px">
+      <input type="search" id="as-pq" placeholder="Search employee by name or code…" value="${d.searchPeople}" aria-label="Search employees">
       <div class="checklist" id="as-people-list" style="max-height:190px"></div>
     </section>
 
-    <section class="box stack" style="margin:0;padding:14px">
+    <section class="assign-sec">
       <h3>2. Task details</h3>
-      <div class="field m-0">
+      <div class="field">
         <label for="as-title">Task title</label>
         <div class="actions" style="flex-wrap:nowrap">
           <input id="as-title" type="text" maxlength="200" value="${d.titleInput}" placeholder="Enter task title (press Enter to queue multiple)…" autofocus>
@@ -1500,12 +1502,12 @@ function openAssignDrawer() {
         </div>
         <div id="as-queued-titles"></div>
       </div>
-      <div class="field m-0">
+      <div class="field">
         <label for="as-notes">Instructions <small class="muted">(optional)</small></label>
         <textarea id="as-notes" maxlength="2000" placeholder="Add notes or steps for the employee…" style="min-height:64px">${d.notes}</textarea>
       </div>
-      ${dateFieldH('as-due', 'Due date', d.due, true)}
-      <div class="field m-0">
+      ${dateFieldH('as-due', 'Due date', d.due || todayKey())}
+      <div class="field">
         <label for="as-prio">Priority</label>
         <select id="as-prio">${prios.map(pr => h`<option value="${pr}" ${pr === d.priority ? 'selected' : ''}>${pr}</option>`)}</select>
         <small id="as-prio-hint" class="hint" ${allowHigh ? 'hidden' : ''}>Urgent/High hidden for self-tasks or non-Nazim accounts.</small>
@@ -1513,9 +1515,9 @@ function openAssignDrawer() {
       <label class="check" style="border:0;padding:4px 0 0"><input type="checkbox" id="as-notify" ${d.notify ? 'checked' : ''}><span>Send email notification on assign</span></label>
     </section>
 
-    <details class="box" style="margin:0;padding:12px 14px">
-      <summary style="cursor:pointer;font-weight:650;font-size:14px">Ready-made templates <small class="muted">(optional)</small></summary>
-      <div class="stack" style="margin-top:10px">
+    <details class="assign-sec">
+      <summary class="assign-tpl-toggle"><span>3. Ready-made templates <small class="muted">(optional)</small></span></summary>
+      <div class="assign-sec">
         <input type="search" id="as-tq" placeholder="Search templates…" value="${d.searchTpl}" aria-label="Search templates">
         <div id="as-tpl-box"><p class="sub">Loading templates…</p></div>
       </div>
@@ -1561,9 +1563,9 @@ function paintAssignSummary() {
 }
 async function submitAssignBatch(btn) {
   const d = S.assignDraft, err = $('#as-err'); if (err) err.hidden = true;
-  const dueRaw = $('#as-due') ? $('#as-due').value.trim() : toDmy(d.due);
+  const dueRaw = $('#as-due') ? $('#as-due').value.trim() : toDmy(d.due || todayKey());
   const due = dueRaw ? parseDmyOrYmd(dueRaw) : '';
-  if (dueRaw && !due) { if (err) { err.textContent = 'Enter a valid due date as DD/MM/YYYY.'; err.hidden = false; } return; }
+  if (!due) { if (err) { err.textContent = 'Enter a valid due date as DD/MM/YYYY.'; err.hidden = false; } return; }
   const titles = d.titles.slice();
   if (d.titleInput.trim()) titles.push(d.titleInput.trim());
   const tplIds = Array.from(d.tpl._all || []);
@@ -1719,9 +1721,9 @@ function paintDashboard() {
     ['Overdue', late, 'red'],
     ['Due today', due['Due today'] || 0, 'red'],
     ['Next 7 days', due['Due within 7 days'] || 0, ''],
-    ['Due later', due['Due later'] || 0, ''],
-    ['No deadline', due['No due date'] || 0, '']
+    ['Due later', due['Due later'] || 0, '']
   ];
+  if (due['No due date']) duePairs.push(['No deadline', due['No due date'], '']);
   const weekly = (d.weekly || []).slice(-4);
   const dueTrend = computeDeadlineTrend();
   const drill = d.drilldown || { total: 0, tasks: [], hasMore: false };
@@ -2876,8 +2878,10 @@ const FORMS = {
   }),
   quickadd: f => busy($('button[type="submit"]', f), async () => {
     const i = $('#qa-t'), v = i.value.trim(); if (!v) return i.focus();
-    const selDue = $('#qa-due').value; S.quickDueDays = selDue;
-    const due = selDue === 'none' ? undefined : addDaysKey(todayKey(), Number(selDue) || 0);
+    const dueRaw = $('#qa-due') ? $('#qa-due').value.trim() : '';
+    const due = dueRaw ? parseDmyOrYmd(dueRaw) : todayKey();
+    if (!due) { toast('Enter a valid due date as DD/MM/YYYY.', true); $('#qa-due')?.focus(); return; }
+    S.quickDue = due;
     try {
       const r = await api('apiCreateTask', S.token, { requestId: 'req_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10), tasks: [v], description: '', dueDate: due, assignedTo: [S.boot.user.EmpCode], notify: false });
       i.value = ''; toast('Task added.');
