@@ -659,15 +659,15 @@ function bbBtn(act, icon, label, v, badge) {
   return h`<button type="button" class="bb-item ${act === 'openselftask' ? 'bb-create' : ''}" data-act="${act}" ${v ? h`data-v="${v}"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg><span>${label}</span>${v === 'mine' ? h`<span id="bb-badge-mine" class="bb-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : ''}</button>`;
 }
 function openMoreNavDrawer() {
-  const u = S.boot && S.boot.user || {}, mgr = u.isNazim || u.isAdmin, teamMgr = !!u.hasTeam || mgr;
+  const u = S.boot && S.boot.user || {}, teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
   const items = [];
-  if (teamMgr) {
-    items.push(['teamboard', 'Team board', 'Kanban view of team assignments']);
+  if (teamMgr) items.push(['teamboard', 'Team board', 'Kanban view of team assignments']);
+  if (u.isAdmin) {
     items.push(['findtasks', 'Find tasks', 'Search, calendar & bulk actions']);
     items.push(['workload', 'Employee workload', 'Open work per team member']);
+    items.push(['mail', 'Email & reminders', 'Digests, schedules & mail queue']);
+    items.push(['admin', 'Administration', 'People, roles, locations & backups']);
   }
-  if (mgr) items.push(['mail', 'Email & reminders', 'Digests, schedules & mail queue']);
-  if (u.isAdmin) items.push(['admin', 'Administration', 'People, roles, locations & backups']);
   items.push(['profile', 'Profile & settings', 'Theme, density, password & sessions']);
   openDrawer(dheadH('More views', u.EmpName), h`<div class="stack">${items.map(([v, title, sub]) => h`<button type="button" class="btn more-link" data-act="morego" data-v="${v}">
     ${iconH(v)}
@@ -675,7 +675,7 @@ function openMoreNavDrawer() {
   </button>`)}</div>`);
 }
 function renderApp() {
-  const b = S.boot, u = b.user, mgr = u.isNazim || u.isAdmin, teamMgr = !!u.hasTeam || mgr;
+  const b = S.boot, u = b.user, teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
   const ackCnt = S.data.mine && S.data.mine.ackTasks ? S.data.mine.ackTasks.length : 0;
   mount($('#root'), h`<header class="app-head">
       <div class="head-brand"><div class="brand"><span class="mark">TM</span><span id="app-brand">${b.app.name}</span></div></div>
@@ -696,11 +696,12 @@ function renderApp() {
         ${teamMgr ? h`<div class="nav-sec">Supervisor</div>
           ${navBtn('followups', 'Follow-ups')}
           ${navBtn('teamboard', 'Team board')}
-          ${navBtn('findtasks', 'Find tasks')}
-          ${navBtn('dashboard', 'Dashboard')}
-          ${navBtn('workload', 'Workload')}` : ''}
-        ${(mgr || u.isAdmin) ? h`<div class="nav-sec">Operations</div>${navBtn('mail', 'Email & reminders')}` : ''}
-        ${u.isAdmin ? navBtn('admin', 'Admin') : ''}
+          ${u.isAdmin ? h`${navBtn('findtasks', 'Find tasks')}
+            ${navBtn('dashboard', 'Dashboard')}
+            ${navBtn('workload', 'Workload')}` : ''}` : ''}
+        ${u.isAdmin ? h`<div class="nav-sec">Operations</div>
+          ${navBtn('mail', 'Email & reminders')}
+          ${navBtn('admin', 'Admin')}` : ''}
         <div class="nav-grow"></div>
         ${navBtn('profile', 'Profile & settings')}
       </nav>
@@ -708,9 +709,12 @@ function renderApp() {
     </div>
     <nav class="bottom-bar no-print" aria-label="Mobile taskbar">
       ${bbBtn('tab', 'mine', 'Tasks', 'mine', ackCnt)}
-      ${teamMgr ? h`${bbBtn('tab', 'followups', 'Follow-ups', 'followups')}
+      ${u.isAdmin ? h`${bbBtn('tab', 'followups', 'Follow-ups', 'followups')}
         ${bbBtn('tab', 'dashboard', 'Dashboard', 'dashboard')}
         ${bbBtn('morenav', 'more', 'More', '__more__')}`
+      : teamMgr ? h`${bbBtn('tab', 'followups', 'Follow-ups', 'followups')}
+        ${bbBtn('tab', 'teamboard', 'Team board', 'teamboard')}
+        ${bbBtn('tab', 'profile', 'Profile', 'profile')}`
       : h`${bbBtn('openselftask', 'add', 'New task', '')}
         ${bbBtn('tab', 'profile', 'Profile', 'profile')}`}
     </nav>`);
@@ -718,17 +722,16 @@ function renderApp() {
 }
 function showView(v) {
   const u = S.boot && S.boot.user; if (!u) return;
-  const mgr = u.isNazim || u.isAdmin, teamMgr = !!u.hasTeam || mgr;
+  const teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
   if (v === 'assign') { showView('mine'); if (teamMgr) openAssignDrawer(); return; }
-  if (['followups', 'teamboard', 'findtasks', 'dashboard', 'workload'].includes(v) && !teamMgr) v = 'mine';
-  if (v === 'mail' && !mgr) v = 'mine';
-  if (v === 'admin' && !u.isAdmin) v = 'mine';
+  if (['followups', 'teamboard'].includes(v) && !teamMgr) v = 'mine';
+  if (['findtasks', 'dashboard', 'workload', 'mail', 'admin'].includes(v) && !u.isAdmin) v = 'mine';
   S.view = v;
-  const inMore = ['teamboard', 'findtasks', 'workload', 'mail', 'admin', 'profile'].includes(v);
+  const inMore = u.isAdmin && ['teamboard', 'findtasks', 'workload', 'mail', 'admin', 'profile'].includes(v);
   $$('.nav-item').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $$('.bb-item').forEach(b => {
     const bv = b.dataset.v;
-    const on = bv === v || (teamMgr && bv === '__more__' && inMore);
+    const on = bv === v || (bv === '__more__' && inMore);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
@@ -2611,13 +2614,15 @@ function paintCommandList(query) {
   if (u.hasTeam || u.isNazim || u.isAdmin) {
     list.push({ label: 'Follow-ups', sub: 'Overdue, receipt pending & due today', run: () => showView('followups') });
     list.push({ label: 'Team board', sub: 'Team Kanban board', run: () => showView('teamboard') });
-    list.push({ label: 'Find tasks', sub: 'Search, calendar & bulk actions', run: () => showView('findtasks') });
     list.push({ label: 'Assign task (side panel)', sub: 'Assign tasks to team members', run: () => openAssignDrawer() });
+  }
+  if (u.isAdmin) {
+    list.push({ label: 'Find tasks', sub: 'Search, calendar & bulk actions', run: () => showView('findtasks') });
     list.push({ label: 'Supervisor dashboard', sub: 'Status & workload analytics', run: () => showView('dashboard') });
     list.push({ label: 'Employee workload', sub: 'Per-person open work breakdown', run: () => showView('workload') });
+    list.push({ label: 'Email & reminders', sub: 'Digests, schedules & queue', run: () => showView('mail') });
+    list.push({ label: 'Administration', sub: 'People, roles, locations, import & backup', run: () => showView('admin') });
   }
-  if (u.isNazim || u.isAdmin) list.push({ label: 'Email & reminders', sub: 'Digests, schedules & queue', run: () => showView('mail') });
-  if (u.isAdmin) list.push({ label: 'Administration', sub: 'People, roles, locations, import & backup', run: () => showView('admin') });
   list.push({ label: 'Profile & settings', sub: 'Theme, density, password & sessions', run: () => showView('profile') });
   ((S.data.mine && S.data.mine.tasks) || []).concat((S.data.team && S.data.team.tasks) || []).forEach(t => {
     list.push({ label: safeTaskTitle(t), sub: `${t.TaskID} · ${t.AssignedToName} · ${t.Status}`, run: () => openTask(t.TaskID) });
