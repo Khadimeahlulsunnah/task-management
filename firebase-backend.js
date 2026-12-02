@@ -3110,9 +3110,8 @@
       const { user } = await tmAuth_(token);
       const access = await tmAccess_(user);
       const hier = await tmHierarchy_();
-      const isNazim = (hier.children[user.EmpCode] || []).length > 0;
-      if (!access.admin && !access.headOffice && !access.areaAdmin && !isNazim) {
-        throw new Error('Dashboard access is limited to Nazim and Area Admin users.');
+      if (!access.admin) {
+        throw new Error('Dashboard access is limited to administrator accounts.');
       }
 
       const f = filters || {};
@@ -3677,10 +3676,8 @@
     apiMailOverview: async function (token) {
       const { user } = await tmAuth_(token);
       const access = await tmAccess_(user);
-      const hier = await tmHierarchy_();
-      const isNazim = (hier.children[user.EmpCode] || []).length > 0;
-      if (!access.admin && !access.headOffice && !isNazim) {
-        throw new Error('Mail center access is limited to Nazim and Administrator accounts.');
+      if (!access.admin) {
+        throw new Error('Mail center access is limited to administrator accounts.');
       }
 
       const [mail, cfg, schedSnap] = await Promise.all([
@@ -3799,6 +3796,7 @@
       const { user } = await tmAuth_(token);
       const access = await tmAccess_(user);
       const admin = access.admin;
+      if (!admin) throw new Error('Administrator access is required.');
       const h = await tmHierarchy_();
       const cfg = await tmConfig_();
 
