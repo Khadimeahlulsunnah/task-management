@@ -28,7 +28,7 @@ function applyPrefs() {
   const density = store.get('tm.density') || 'comfortable';
   document.documentElement.dataset.density = density;
   const metaTheme = $('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', isDark ? '#1e2220' : '#ffffff');
+  if (metaTheme) metaTheme.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
 }
 if (darkMedia && darkMedia.addEventListener) {
   darkMedia.addEventListener('change', () => { if ((store.get('tm.theme') || 'auto') === 'auto') applyPrefs(); });
@@ -443,7 +443,7 @@ function patchLocalTask(patch, movedId) {
     } else if (((k === 'mine' && patch.Mine === true) || (k === 'team' && patch.Mine === false)) && patch.Title) {
       const added = Object.assign({}, patch);
       adjustCacheCounts(d, null, false, added.Status, !!added.Overdue, null, added.Priority);
-      const fk = k === 'mine' ? S.filters.mine : S.filters.findtasks;
+      const fk = k === 'mine' ? {} : S.filters.findtasks;
       if (taskMatchesFilter(added, fk)) { d.tasks.unshift(added); d.total = (d.total || 0) + 1; }
       S.fresh[k] = Date.now();
     }
@@ -457,7 +457,7 @@ function insertLocalTasks(list) {
   for (const k of ['mine', 'team']) {
     const d = S.data[k]; if (!d || !Array.isArray(d.tasks)) continue;
     const seen = new Set(d.tasks.map(x => x.TaskID));
-    const fk = k === 'mine' ? S.filters.mine : S.filters.findtasks;
+    const fk = k === 'mine' ? {} : S.filters.findtasks;
     const toPrepend = [];
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
@@ -495,7 +495,8 @@ function removeLocalTask(id) {
 async function loadList(scope, opt) {
   opt = opt || {};
   const seq = S.seq[scope] = (S.seq[scope] || 0) + 1, d = S.data[scope];
-  const fObj = scope === 'mine' ? S.filters.mine : S.filters.findtasks;
+  // Personal filters apply to the loaded list in paintMyResults.
+  const fObj = scope === 'mine' ? {} : S.filters.findtasks;
   const f = Object.assign({}, fObj, { scope, offset: opt.append && d ? d.nextOffset : 0 });
   if (opt.forceRefresh) f.forceRefresh = true;
   if (!opt.silent && !opt.append && !S.data[scope]) rerenderCurrentTaskView();
@@ -611,9 +612,9 @@ function openVaultUnlockDrawer() {
     </div>` : ''}
     <input type="hidden" id="uv-mode" value="pw">
     <div id="uv-rec-wrap" hidden>
-      <label class="field" style="margin:0"><span>Recovery key</span><input id="uv-rec" type="text" autocomplete="off" spellcheck="false" placeholder="TM-XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+      <label class="field m-0"><span>Recovery key</span><input id="uv-rec" type="text" autocomplete="off" spellcheck="false" placeholder="TM-XXXX-XXXX-XXXX-XXXX-XXXX"></label>
     </div>
-    <label class="field" style="margin:0"><span id="uv-pw-lbl">Password</span><input id="uv-pw" type="password" autocomplete="current-password" required autofocus></label>
+    <label class="field m-0"><span id="uv-pw-lbl">Password</span><input id="uv-pw" type="password" autocomplete="current-password" required autofocus></label>
     <div id="uv-err" class="notice bad" role="alert" hidden></div>
   </form>`, h`<button class="btn" data-act="closedrawer">Later</button><button class="btn primary" data-act="submitform" data-f="vaultForm" data-busy="Unlocking">Unlock vault</button>`);
 }
@@ -631,14 +632,25 @@ const ICONS = {
   admin: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
   profile: 'M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8 M4 20c0-4 3.6-6 8-6s8 2 8 6',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  branch: 'M6 4v9a3 3 0 0 0 3 3h11m-4-4 4 4-4 4',
+  root: 'M5 5h14v14H5z',
+  pending: 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  started: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v5h4',
+  done: 'm4 12 5 5L20 6',
   add: 'M12 5v14M5 12h14'
 };
+function iconH(key) {
+  return h`<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[key]}"/></svg>`;
+}
+function emptyStateH(icon, title, action, label) {
+  return h`<div class="empty-state">${iconH(icon)}<h3>${title}</h3><button type="button" class="btn sm" data-act="${action}">${label}</button></div>`;
+}
 function navBtn(v, label, badge) {
   const bHtml = v === 'mine' ? h`<span id="nav-badge-mine" class="nav-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : (badge ? h`<span class="nav-badge num">${badge}</span>` : '');
-  return h`<button type="button" class="nav-item" data-act="tab" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[v]}"/></svg><span>${label}</span>${bHtml}</button>`;
+  return h`<button type="button" class="nav-item" title="${label}" data-act="tab" data-v="${v}">${iconH(v)}<span class="nav-label">${label}</span>${bHtml}</button>`;
 }
 function bbBtn(act, icon, label, v, badge) {
-  return h`<button type="button" class="bb-item" data-act="${act}" ${v ? h`data-v="${v}"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg><span>${label}</span>${v === 'mine' ? h`<span id="bb-badge-mine" class="bb-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : ''}</button>`;
+  return h`<button type="button" class="bb-item ${act === 'openselftask' ? 'bb-create' : ''}" data-act="${act}" ${v ? h`data-v="${v}"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg><span>${label}</span>${v === 'mine' ? h`<span id="bb-badge-mine" class="bb-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : ''}</button>`;
 }
 function openMoreNavDrawer() {
   const u = S.boot && S.boot.user || {}, mgr = u.isNazim || u.isAdmin, teamMgr = !!u.hasTeam || mgr;
@@ -651,31 +663,19 @@ function openMoreNavDrawer() {
   if (mgr) items.push(['mail', 'Email & reminders', 'Digests, schedules & mail queue']);
   if (u.isAdmin) items.push(['admin', 'Administration', 'People, roles, locations & backups']);
   items.push(['profile', 'Profile & settings', 'Theme, density, password & sessions']);
-  openDrawer(dheadH('More views', u.EmpName), h`<div class="stack">${items.map(([v, title, sub]) => h`<button type="button" class="btn" style="width:100%;justify-content:flex-start;text-align:left;padding:12px 14px" data-act="morego" data-v="${v}">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[v]}"/></svg>
-    <span><b>${title}</b><br><small style="font-weight:400">${sub}</small></span>
+  openDrawer(dheadH('More views', u.EmpName), h`<div class="stack">${items.map(([v, title, sub]) => h`<button type="button" class="btn more-link" data-act="morego" data-v="${v}">
+    ${iconH(v)}
+    <span><b>${title}</b><br><small>${sub}</small></span>
   </button>`)}</div>`);
 }
-const VIEW_CRUMBS = {
-  mine: 'My Workspace / Tasks',
-  followups: 'Supervisor / Follow-ups',
-  teamboard: 'Supervisor / Team board',
-  findtasks: 'Supervisor / Find tasks',
-  dashboard: 'Supervisor / Dashboard',
-  workload: 'Supervisor / Workload',
-  mail: 'Operations / Email & reminders',
-  admin: 'Operations / Administration',
-  profile: 'Account / Profile & settings'
-};
 function renderApp() {
   const b = S.boot, u = b.user, mgr = u.isNazim || u.isAdmin, teamMgr = !!u.hasTeam || mgr;
   const ackCnt = S.data.mine && S.data.mine.ackTasks ? S.data.mine.ackTasks.length : 0;
   mount($('#root'), h`<header class="app-head">
       <div class="head-brand"><div class="brand"><span class="mark">TM</span><span id="app-brand">${b.app.name}</span></div></div>
       <div class="head-main"><div class="head-main-in">
-        <span class="head-crumb" id="head-crumb">${VIEW_CRUMBS[S.view] || 'Workspace'}</span>
+        <button type="button" class="btn sm head-cmd-btn no-print" data-act="opencmd" title="Search views and loaded tasks (Ctrl+K)" aria-haspopup="dialog" aria-label="Search views and loaded tasks"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="head-cmd-lbl">Search views and tasks…</span><span class="kbd-hint">Ctrl+K</span></button>
         <div class="head-right">
-          <button type="button" class="btn sm head-cmd-btn no-print" data-act="opencmd" title="Quick jump (Ctrl+K)" aria-label="Quick jump"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="head-cmd-lbl">Quick jump</span><span class="kbd-hint">Ctrl+K</span></button>
           <button type="button" class="user-pill no-print" data-act="tab" data-v="profile" aria-label="Profile and settings (${u.EmpName})">
             <span class="avatar-sm">${initials(u.EmpName)}</span>
             <span class="user-pill-name">${u.EmpName}</span>
@@ -718,7 +718,6 @@ function showView(v) {
   if (v === 'mail' && !mgr) v = 'mine';
   if (v === 'admin' && !u.isAdmin) v = 'mine';
   S.view = v;
-  const crumb = $('#head-crumb'); if (crumb) crumb.textContent = VIEW_CRUMBS[v] || 'Workspace';
   const inMore = ['teamboard', 'findtasks', 'workload', 'mail', 'admin', 'profile'].includes(v);
   $$('.nav-item').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $$('.bb-item').forEach(b => {
@@ -838,10 +837,10 @@ function nextUpTask(tasks) {
 function openSelfTaskDrawer() {
   const u = S.boot && S.boot.user; if (!u) return;
   openDrawer(dheadH('New personal task', u.EmpName), h`<form id="selfTaskForm" data-form="createself" class="stack">
-    <label class="field" style="margin:0"><span>Task title</span><input id="st-title" type="text" maxlength="200" required autofocus placeholder="What do you need to do?"></label>
+    <label class="field m-0"><span>Task title</span><input id="st-title" type="text" maxlength="200" required autofocus placeholder="What do you need to do?"></label>
     ${dateFieldH('st-due', 'Due date', todayKey(), false)}
-    <label class="field" style="margin:0"><span>Instructions <small class="muted">(optional)</small></span><textarea id="st-desc" maxlength="2000" placeholder="Add notes or checklist details…"></textarea></label>
-    <label class="field" style="margin:0"><span>Priority</span><select id="st-prio"><option value="Normal" selected>Normal</option><option value="Low">Low</option></select><small class="hint">Personal tasks use Normal or Low priority.</small></label>
+    <label class="field m-0"><span>Instructions <small class="muted">(optional)</small></span><textarea id="st-desc" maxlength="2000" placeholder="Add notes or checklist details…"></textarea></label>
+    <label class="field m-0"><span>Priority</span><select id="st-prio"><option value="Normal" selected>Normal</option><option value="Low">Low</option></select><small class="hint">Personal tasks use Normal or Low priority.</small></label>
     <div id="st-tpl-wrap" hidden><span style="font-size:14px;font-weight:600;display:block;margin-bottom:6px">Or pick from your templates</span><div id="st-tpl-list"></div></div>
     <div id="st-t-err" class="notice bad" role="alert" hidden></div>
   </form>`, h`<button type="button" class="btn" data-act="closedrawer">Cancel</button><button type="button" class="btn primary" data-act="submitform" data-f="selfTaskForm" data-busy="Creating">Create task</button>`);
@@ -889,7 +888,7 @@ function kanbanBoardH(tasks, scope, movedId) {
   return h`<div class="board">${cols.map(col => {
     const items = tasks.filter(t => t.Status === col.key);
     return h`<section class="column ${col.cls}" data-col="${col.key}" aria-label="${col.label}">
-      <h3>${col.label} <span class="count num">${items.length}</span></h3>
+      <h3>${iconH(col.key === 'Completed' ? 'done' : col.key === 'In Progress' ? 'started' : 'pending')}${col.label} <span class="count num">${items.length}</span></h3>
       ${items.length ? items.map(t => {
         const tone = dueTone(t) || 'muted';
         const justMoved = movedId && movedId === t.TaskID;
@@ -948,22 +947,21 @@ function monthCalendarH(items, calKey) {
 }
 function taskRowH(t, scope, movedId) {
   const done = t.Status === 'Completed', showSel = scope === 'findtasks';
-  const tickCls = done ? 'done' : ackUrgent(t) ? 'ack' : '';
+  const tickCls = done ? 'done' : t.NeedsAck ? (ackUrgent(t) ? 'ack' : 'receipt') : '';
   const moved = movedId && movedId === t.TaskID;
   const dTone = dueTone(t);
   return h`<div class="trow ${done ? 'is-done' : ''} ${moved ? 'just-moved' : ''} ${moved && done ? 'finished' : ''}" data-act="open" data-id="${t.TaskID}">
     <button type="button" class="tick ${tickCls}" data-act="tick" data-id="${t.TaskID}" aria-label="${done ? 'Reopen task' : t.NeedsAck ? 'Confirm receipt and start' : 'Mark complete'}">${done ? '✓' : t.NeedsAck ? '!' : ''}</button>
     <div class="trow-main">
-      <div class="trow-title">${safeTaskTitle(t)}</div>
+      <button type="button" class="trow-title" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button>
       <div class="trow-sub">
-        <span>${t.TaskID}</span>
-        <span>· ${scope === 'mine' ? taskOrigin(t) : t.AssignedToName}</span>
-        <span class="${dTone}">· ${dueText(t)}</span>
-        ${t.NeedsAck ? h`<span class="${ackUrgent(t) ? 'red' : 'muted'}">· Receipt pending</span>` : ''}
+        <span>${scope === 'mine' ? taskOrigin(t) : t.AssignedToName}</span>
+        <span class="num">${t.TaskID}</span>
+        ${t.NeedsAck ? h`<span class="${ackUrgent(t) ? 'red' : 'muted'}">Receipt pending</span>` : ''}
       </div>
     </div>
     ${statusTag(t.Status)}
-    ${(t.Priority === 'Urgent' || t.Priority === 'High') ? priBadge(t.Priority) : ''}
+    <div class="trow-meta"><strong class="${dTone}">${dueText(t)}</strong>${priBadge(t.Priority)}</div>
     ${showSel ? h`<input type="checkbox" class="row-chk" data-act="selcheck" data-id="${t.TaskID}" ${S.selected.findtasks.has(t.TaskID) ? 'checked' : ''} aria-label="Select ${safeTaskTitle(t)}">` : ''}
   </div>`;
 }
@@ -1033,7 +1031,9 @@ function paintMyResults(movedId) {
       <button type="button" class="chip" data-act="minechip" data-k="Completed" aria-pressed="${f.status === 'Completed'}">Completed (${c.Completed || 0})</button>
       <button type="button" class="chip" data-act="minechip" data-k="Overdue" aria-pressed="${!!f.overdue}">Overdue (${c.Overdue || 0})</button>
     </div>` : ''}
-    ${!d ? h`<div class="sk" style="height:200px"></div>` : viewMode === 'board' ? kanbanBoardH(visible, 'mine', movedId) : viewMode === 'calendar' ? monthCalendarH(visible, 'mine') : (visible.length ? h`<div>${visible.map(t => taskRowH(t, 'mine', movedId))}</div>` : h`<div class="box"><p class="sub">No matching tasks.</p></div>`)}
+    ${!d ? h`<div class="sk" style="height:200px"></div>` : viewMode === 'calendar' ? monthCalendarH(visible, 'mine')
+      : !visible.length ? (f.status || f.overdue || f.search ? emptyStateH('findtasks', 'No matching tasks', 'clearminefilters', 'Clear filters') : emptyStateH('mine', 'No tasks loaded', 'openselftask', 'Create a task'))
+      : viewMode === 'board' ? kanbanBoardH(visible, 'mine', movedId) : h`<div>${visible.map(t => taskRowH(t, 'mine', movedId))}</div>`}
     ${d ? h`<div class="actions" style="margin-top:16px">
       ${d.hasMore ? h`<button type="button" class="btn" data-act="loadmoremine" data-busy="Loading">Load more tasks</button>` : ''}
       ${!S.older.mine.exhausted ? h`<button type="button" class="btn" data-act="loadoldermine" data-busy="Loading">Load older completed (&gt;30d)</button>` : ''}
@@ -1050,7 +1050,7 @@ function openTask(id) {
   const eventCls = (pending && ackUrgent(t)) ? 'notice bad' : (done || !pending) ? 'notice ok' : 'notice';
 
   const body = h`<div class="stack">
-    <div class="row" style="margin:0">${statusTag(t.Status)} <small class="num">${t.TaskID}</small></div>
+    <div class="row m-0">${statusTag(t.Status)} <small class="num">${t.TaskID}</small></div>
     <p class="${dueTone(t) || 'sub'}" style="font-weight:600">${dueText(t)}</p>
     <dl class="detail-grid">
       <dt>Assigned to</dt><dd>${t.AssignedToName} (${t.AssignedTo})</dd>
@@ -1063,7 +1063,7 @@ function openTask(id) {
       ${t.LastReminder ? h`<dt>Last reminder</dt><dd>${t.LastReminder}</dd>` : ''}
     </dl>
     <div><h3 style="margin-bottom:6px">Instructions</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${t.DecryptLocked ? 'Encryption vault locked. Unlock your vault to read confidential instructions.' : (t.Description || 'No additional instructions.')}</p></div>
-    <div><h3 style="margin-bottom:6px">Status</h3><div id="d-event" class="${eventCls}" style="margin:0">${eventTxt}</div></div>
+    <div><h3 style="margin-bottom:6px">Status</h3><div id="d-event" class="${eventCls} m-0">${eventTxt}</div></div>
     <div id="d-history"><small class="muted">Loading activity…</small></div>
   </div>`;
 
@@ -1272,8 +1272,6 @@ async function openRemindDrawer(id) {
 function renderTeamBoard(movedId) {
   const d = S.data.team, all = (d && d.tasks) || [];
   const people = Array.from(new Map(all.map(t => [t.AssignedTo, t.AssignedToName])).entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  const q = (S.teamBoardQuery || '').trim().toLowerCase();
-  const visible = all.filter(t => (!S.teamBoardOwner || t.AssignedTo === S.teamBoardOwner) && (!q || [safeTaskTitle(t), t.AssignedToName, t.TaskID].join(' ').toLowerCase().includes(q)));
   mount($('#view'), h`<div class="heading">
       <div><div class="overline">Supervisor</div><h1>Team board</h1></div>
       <div class="actions">
@@ -1285,7 +1283,16 @@ function renderTeamBoard(movedId) {
       <input type="search" id="tb-q" placeholder="Filter team board…" value="${S.teamBoardQuery || ''}" aria-label="Filter team board">
       <select id="tb-owner" aria-label="Filter by person"><option value="">All team members</option>${people.map(([c, n]) => h`<option value="${c}" ${S.teamBoardOwner === c ? 'selected' : ''}>${n} (${c})</option>`)}</select>
     </div>
-    ${!d ? h`<div class="sk" style="height:220px"></div>` : kanbanBoardH(visible, 'team', movedId)}`);
+    <div id="team-board-results"></div>`);
+  paintTeamBoardResults(movedId);
+}
+function paintTeamBoardResults(movedId) {
+  const d = S.data.team;
+  const q = (S.teamBoardQuery || '').trim().toLowerCase();
+  const visible = ((d && d.tasks) || []).filter(t => (!S.teamBoardOwner || t.AssignedTo === S.teamBoardOwner) && (!q || [safeTaskTitle(t), t.AssignedToName, t.TaskID].join(' ').toLowerCase().includes(q)));
+  mount($('#team-board-results'), !d ? h`<div class="sk" style="height:220px"></div>` : visible.length ? kanbanBoardH(visible, 'team', movedId)
+      : q || S.teamBoardOwner ? emptyStateH('findtasks', 'No matching team tasks', 'clearboardfilters', 'Clear filters')
+      : emptyStateH('teamboard', 'No team tasks loaded', 'openassign', 'Assign a task'));
 }
 
 /* ================= Find Tasks (List + Calendar + Bulk Actions + Older Completed) ================= */
@@ -1341,7 +1348,9 @@ function renderFindResults(movedId) {
         ${selCnt ? h`<button type="button" class="btn sm primary" data-act="ftbulk">Bulk actions · ${selCnt}</button><button type="button" class="btn sm" data-act="ftclear">Clear</button>` : ''}
       </div>
     </div>
-    ${visible.length ? h`<div>${visible.map(t => taskRowH(t, 'findtasks', movedId))}</div>` : h`<div class="box"><p class="sub">No tasks match your filters.</p></div>`}
+    ${visible.length ? h`<div>${visible.map(t => taskRowH(t, 'findtasks', movedId))}</div>` : calDay ? emptyStateH('findtasks', 'No tasks due on this date', 'clearfindday', 'Show all dates')
+      : Object.values(S.filters.findtasks).some(Boolean) ? emptyStateH('findtasks', 'No tasks match your filters', 'clearfindfilters', 'Clear filters')
+      : emptyStateH('teamboard', 'No team tasks loaded', 'openassign', 'Assign a task')}
     <div class="actions" style="margin-top:14px">
       ${d.hasMore ? h`<button type="button" class="btn" data-act="loadmoreteam" data-busy="Loading">Load more tasks</button>` : ''}
       ${!S.older.team.exhausted ? h`<button type="button" class="btn" data-act="loadolderteam" data-busy="Loading">Load older completed (&gt;30d)</button>` : ''}
@@ -1483,7 +1492,7 @@ function openAssignDrawer() {
 
     <section class="box stack" style="margin:0;padding:14px">
       <h3>2. Task details</h3>
-      <div class="field" style="margin:0">
+      <div class="field m-0">
         <label for="as-title">Task title</label>
         <div class="actions" style="flex-wrap:nowrap">
           <input id="as-title" type="text" maxlength="200" value="${d.titleInput}" placeholder="Enter task title (press Enter to queue multiple)…" autofocus>
@@ -1491,12 +1500,12 @@ function openAssignDrawer() {
         </div>
         <div id="as-queued-titles"></div>
       </div>
-      <div class="field" style="margin:0">
+      <div class="field m-0">
         <label for="as-notes">Instructions <small class="muted">(optional)</small></label>
         <textarea id="as-notes" maxlength="2000" placeholder="Add notes or steps for the employee…" style="min-height:64px">${d.notes}</textarea>
       </div>
       ${dateFieldH('as-due', 'Due date', d.due, true)}
-      <div class="field" style="margin:0">
+      <div class="field m-0">
         <label for="as-prio">Priority</label>
         <select id="as-prio">${prios.map(pr => h`<option value="${pr}" ${pr === d.priority ? 'selected' : ''}>${pr}</option>`)}</select>
         <small id="as-prio-hint" class="hint" ${allowHigh ? 'hidden' : ''}>Urgent/High hidden for self-tasks or non-Nazim accounts.</small>
@@ -1620,7 +1629,7 @@ function renderDashboard() {
       </div>
     </div>
     <div id="dash-filters" class="box no-print" ${S.dashFilterOpen ? '' : 'hidden'}>
-      <div class="tools" style="margin:0">
+      <div class="tools m-0">
         ${isAdmin && (o.regions || []).length ? dashSelectH('region', 'Region', o.regions, 'All regions') : ''}
         ${(isAdmin || u.AppRole === 'Region Admin') && stOpts.length ? dashSelectH('state', 'State', stOpts, 'All states') : ''}
         ${(isAdmin || u.AppRole === 'Region Admin' || u.AppRole === 'State Admin') && dvOpts.length ? dashSelectH('location', 'Division', dvOpts, 'All divisions') : ''}
@@ -1660,7 +1669,7 @@ function barChartH(pairs) {
 function breakdownCardH(title, pairs) {
   const total = pairs.reduce((s, p) => s + p[1], 0);
   const strip = pairs.filter(p => p[1] > 0).map(([, cnt, tone]) => h`<i class="${tone}" style="flex:${cnt}"></i>`);
-  return h`<section class="box breakdown" style="margin:0">
+  return h`<section class="box breakdown m-0">
     <h2 style="margin-bottom:4px">${title}</h2>
     <div class="distribution" aria-hidden="true">${strip}</div>
     <dl>${pairs.map(([lbl, cnt, tone]) => h`<div><dt><i class="swatch ${tone}"></i>${lbl}</dt><dd class="num">${cnt} <small>(${total ? Math.round(cnt * 100 / total) : 0}%)</small></dd></div>`)}</dl>
@@ -1734,24 +1743,24 @@ function paintDashboard() {
     </div>
     <div class="twocol">
       ${breakdownCardH('Task status mix', [['Pending', pend, 'neutral'], ['In Progress', prog, 'neutral'], ['Completed', done, 'green']])}
-      <section class="box" style="margin:0"><h2>When work is due</h2>${barChartH(duePairs)}</section>
+      <section class="box m-0"><h2>When work is due</h2>${barChartH(duePairs)}</section>
     </div>
     <div class="twocol">
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <div class="row"><h2>Open workload</h2><select id="dash-grp" aria-label="Group workload by">${['Person', 'Area', 'Role'].map(g => h`<option value="${g}" ${S.dashGroup === g ? 'selected' : ''}>${g}</option>`)}</select></div>
         ${barChartH(grpMap[S.dashGroup] || [])}
       </section>
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <div class="row"><h2>Recent weekly activity</h2><span class="tag">${(sm.netDeltaThisWeek || 0) <= 0 ? 'Clearing backlog' : '+' + sm.netDeltaThisWeek + ' this week'}</span></div>
         <div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Week</th><th>Created</th><th>Completed</th></tr></thead><tbody>${weekly.map(w => h`<tr><td>${w.label}</td><td class="num">${w.created}</td><td class="num green">${w.completed}</td></tr>`)}</tbody></table></div>
       </section>
     </div>
     <div class="twocol">
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <h2>Overdue work</h2>
         ${alerts.length ? h`<div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Task</th><th>Person</th><th>Late</th></tr></thead><tbody>${alerts.map(t => h`<tr><td><button type="button" class="link" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button></td><td>${t.AssignedToName}</td><td class="red num">${t.DaysLate}d</td></tr>`)}</tbody></table></div>` : h`<p class="green" style="margin-top:10px">No overdue tasks in this view.</p>`}
       </section>
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <h2>Receipt pending</h2>
         ${unconfirmed.length ? h`<div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Task</th><th>Person</th><th>Due</th></tr></thead><tbody>${unconfirmed.map(t => h`<tr><td><button type="button" class="link" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button></td><td>${t.AssignedToName}</td><td>${fmtDate(t.Due)}</td></tr>`)}</tbody></table></div>` : h`<p class="green" style="margin-top:10px">All assigned tasks have been confirmed.</p>`}
       </section>
@@ -1822,7 +1831,7 @@ function paintWorkloadBody() {
     </div>
     <div class="twocol">
       ${breakdownCardH('Work by stage', [['Pending', pending, 'neutral'], ['In Progress', inProg, 'neutral'], ['Completed', done, 'green']])}
-      <section class="box stack" style="margin:0">
+      <section class="box stack m-0">
         <h2>Earliest due</h2>
         ${next ? h`<div>${statusTag(next.Status)} ${priBadge(next.Priority)}</div>
           <h3>${safeTaskTitle(next)}</h3>
@@ -1869,13 +1878,13 @@ function paintMailTab() {
   const u = S.boot.user, admin = u.isAdmin, md = S.mailData;
   if (S.mailTab === 'Summaries') {
     mount(box, h`<div class="twocol">
-      <section class="box stack" style="margin:0">
+      <section class="box stack m-0">
         <h2>Email pending tasks to employees</h2>
         <p class="sub">Send each employee in your team an individual summary of their own open tasks. Confidential titles stay masked.</p>
         <div><button type="button" class="btn primary" data-act="mailemployees" data-busy="Preparing">Email my employees separately</button></div>
         <div id="mail-emp-res"></div>
       </section>
-      <section class="box stack" style="margin:0">
+      <section class="box stack m-0">
         <h2>Send me one team summary</h2>
         <p class="sub">Email one combined team report to your own address (${u.Email || 'no email set'}).</p>
         <div><button type="button" class="btn" data-act="mailteam" data-busy="Preparing">Email combined team summary to me</button></div>
@@ -1883,7 +1892,7 @@ function paintMailTab() {
       </section>
     </div>
     ${admin ? h`<section class="box stack">
-      <div class="row" style="margin:0"><h2>Email selected Nazims</h2><input type="search" id="mail-mq" style="max-width:250px" placeholder="Filter Nazims…" value="${S.mailManagerSearch || ''}" aria-label="Filter Nazims"></div>
+      <div class="row m-0"><h2>Email selected Nazims</h2><input type="search" id="mail-mq" style="max-width:250px" placeholder="Filter Nazims…" value="${S.mailManagerSearch || ''}" aria-label="Filter Nazims"></div>
       <div id="mail-mgr-box"><p class="sub">Loading active Nazims…</p></div>
       <div class="actions">
         <button type="button" class="btn sm" data-act="allmanagers">Select all</button>
@@ -1923,10 +1932,10 @@ function paintMailTab() {
       <p class="sub num">${m.sentToday || 0} sent · ${m.remaining || 0} left · ${m.queued || 0} queued · ${m.quotaBlocked || 0} quota-blocked</p>
     </section>
     <div class="twocol">
-      <section class="box" style="margin:0"><h2>Queue (${q.length})</h2>
+      <section class="box m-0"><h2>Queue (${q.length})</h2>
         ${q.length ? h`<div class="tablewrap" style="margin:10px 0 0"><table><thead><tr><th>Recipient</th><th>Subject</th><th>Status</th></tr></thead><tbody>${q.map(x => h`<tr><td><b>${x.toEmpCode || '—'}</b><br><small>${x.toEmail}</small></td><td>${x.subject}${x.error ? h`<br><small class="red">${x.error}</small>` : ''}</td><td><span class="tag red">${x.status}</span></td></tr>`)}</tbody></table></div>` : h`<p class="sub" style="margin-top:10px">Queue is empty.</p>`}
       </section>
-      <section class="box" style="margin:0"><h2>Recent delivery log (${logs.length})</h2>
+      <section class="box m-0"><h2>Recent delivery log (${logs.length})</h2>
         ${logs.length ? h`<div class="tablewrap" style="margin:10px 0 0;max-height:380px"><table><thead><tr><th>Time</th><th>Recipient</th><th>Subject</th><th>Result</th></tr></thead><tbody>${logs.map(x => h`<tr><td><small>${x.time || '—'}</small></td><td><b>${x.toEmpCode || '—'}</b><br><small>${x.toEmail}</small></td><td>${x.subject}</td><td><span class="tag ${x.result === 'SENT' ? 'green' : 'red'}">${x.result}</span></td></tr>`)}</tbody></table></div>` : h`<p class="sub" style="margin-top:10px">No recent mail logs.</p>`}
       </section>
     </div>`);
@@ -2076,7 +2085,7 @@ async function adminOverview() {
       <div class="metric"><span>Completed (total)</span><strong class="num green">${r.stats.completed}</strong></div>
     </div>
     <div class="twocol">
-      <section class="box card-col" style="margin:0">
+      <section class="box card-col m-0">
         <h2>Mail quota today</h2>
         <div class="meter"><i style="width:${(m.sentToday || 0) * 100 / total}%;background:var(--green)"></i></div>
         <p class="num"><b>${m.sentToday}</b> sent · <b>${m.remaining}</b> left · <b>${m.queued}</b> queued · <b>${m.quotaBlocked || 0}</b> quota-blocked</p>
@@ -2086,8 +2095,8 @@ async function adminOverview() {
           <button type="button" class="btn sm" data-act="testmail" data-busy="Sending">Send test mail</button>
         </div>
       </section>
-      <section class="box card-col" style="margin:0">
-        <div class="row" style="margin:0">
+      <section class="box card-col m-0">
+        <div class="row m-0">
           <h2>Backup, restore &amp; archive</h2>
           <span class="sub"><a href="${r.urls.system}" target="_blank" rel="noopener">Firestore</a> · <a href="${r.urls.dashboard}" target="_blank" rel="noopener">Auth</a> · v${r.version}</span>
         </div>
@@ -2233,7 +2242,7 @@ function paintRoles() {
     </section>
     <section class="box">
       <h2 style="margin-bottom:10px">Role hierarchy tree</h2>
-      ${tree.map(n => h`<div style="display:flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;margin:0 0 6px ${Math.min(n.depth * 24, 144)}px"><span>${n.depth ? '↳' : '●'}</span><b>${n.role.Role}</b><span class="tag">Tier ${n.depth + 1}</span>${n.role.IsAdmin ? h`<span class="tag">Admin</span>` : ''}<span style="flex:1"></span><small class="num">${inUse[n.role.Role] || 0} staff</small></div>`)}
+      ${tree.map(n => h`<div class="tree-row" style="--depth:${Math.min(n.depth, 6)}">${iconH(n.depth ? 'branch' : 'root')}<b>${n.role.Role}</b><span class="tag">Tier ${n.depth + 1}</span>${n.role.IsAdmin ? h`<span class="tag">Admin</span>` : ''}<small class="num">${inUse[n.role.Role] || 0} staff</small></div>`)}
     </section>
   </div>`);
 }
@@ -2255,17 +2264,17 @@ function paintLocations() {
   mount($('#adm'), h`<div class="stack">
     <section class="box">
       <div class="row"><h2>Locations (India › Region › State › Division)</h2><div class="actions"><button type="button" class="btn danger sm" data-act="clearunusedlocs" data-busy="Cleaning">Remove unused</button><button type="button" class="btn" data-act="goimport" data-kind="locations">Import Excel</button></div></div>
-      <div class="two"><label class="field" style="margin:0"><span>Filter Region</span><select data-ch="locfreg"><option value="">All regions</option>${loc.regions.map(r => h`<option value="${r.Region}" ${fReg === r.Region ? 'selected' : ''}>${r.Region}</option>`)}</select></label>
-      <label class="field" style="margin:0"><span>Filter State</span><select data-ch="locfstate"><option value="">All states</option>${Array.from(new Set(statesForReg.map(s => s.State))).map(s => h`<option value="${s}" ${fState === s ? 'selected' : ''}>${s}</option>`)}</select></label></div>
+      <div class="two"><label class="field m-0"><span>Filter Region</span><select data-ch="locfreg"><option value="">All regions</option>${loc.regions.map(r => h`<option value="${r.Region}" ${fReg === r.Region ? 'selected' : ''}>${r.Region}</option>`)}</select></label>
+      <label class="field m-0"><span>Filter State</span><select data-ch="locfstate"><option value="">All states</option>${Array.from(new Set(statesForReg.map(s => s.State))).map(s => h`<option value="${s}" ${fState === s ? 'selected' : ''}>${s}</option>`)}</select></label></div>
     </section>
     ${admBulkBarH('locations', S.adminSel.locations.size)}
     <div class="twocol">
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <h3>1. Regions</h3>
         <form data-form="addregion" class="actions" style="flex-wrap:nowrap;margin:10px 0"><input id="loc-new-reg" placeholder="Region name" maxlength="60" required><button class="btn primary sm" data-busy="Adding">+ Add</button></form>
         <div class="tablewrap" style="max-height:260px"><table><thead><tr><th class="chk-col">${admHeadChkH('locations', regKeys, 'region')}</th><th>Region</th><th>Active</th><th></th></tr></thead><tbody>${loc.regions.map(r => { const lk = 'region:' + (r.id || r.Region); return h`<tr><td class="chk-col"><input type="checkbox" data-act="admselect" data-kind="locations" data-k="${lk}" ${S.adminSel.locations.has(lk) ? 'checked' : ''}></td><td><b>${r.Region}</b></td><td><label class="sw"><input type="checkbox" data-ch="locactive" data-kind="region" data-id="${r.id || r.Region}" data-name="${r.Region}" ${r.Active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn ghost sm" data-act="delloc" data-kind="region" data-id="${r.id || r.Region}">✕</button></td></tr>`; })}</tbody></table></div>
       </section>
-      <section class="box" style="margin:0">
+      <section class="box m-0">
         <h3>2. States</h3>
         <form data-form="addstate" class="stack" style="margin:10px 0">
           <select id="loc-st-reg" required><option value="">Choose Region…</option>${activeRegs.map(r => h`<option value="${r}" ${fReg === r ? 'selected' : ''}>${r}</option>`)}</select>
@@ -2300,7 +2309,7 @@ function paintAdminTemplates() {
     <div class="row"><h2>Task templates</h2><div class="actions"><button type="button" class="btn" data-act="goimport" data-kind="templates">Import Excel</button><button type="button" class="btn primary" data-act="newtpl">+ New template</button></div></div>
     ${admBulkBarH('templates', S.adminSel.templates.size)}
     <div class="tablewrap"><table><thead><tr><th class="chk-col">${admHeadChkH('templates', selKeys, '')}</th><th>Title</th><th>Roles</th><th>Active</th><th></th></tr></thead><tbody>
-      ${list.length ? list.map(t => h`<tr><td class="chk-col"><input type="checkbox" data-act="admselect" data-kind="templates" data-k="${t.id}" ${S.adminSel.templates.has(t.id) ? 'checked' : ''}></td><td><b>${t.title}</b>${t.description ? h`<br><small>${t.description.slice(0, 90)}</small>` : ''}</td><td>${t.all ? h`<span class="tag">All roles</span>` : (t.roles || []).map(r => h`<span class="tag" style="margin:2px">${r}</span>`)}</td><td><label class="sw"><input type="checkbox" data-ch="tplactive" data-id="${t.id}" ${t.active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn sm" data-act="edittpl" data-id="${t.id}">Edit</button></td></tr>`) : h`<tr><td colspan="5" class="sub">No templates yet.</td></tr>`}
+      ${list.length ? list.map(t => h`<tr><td class="chk-col"><input type="checkbox" data-act="admselect" data-kind="templates" data-k="${t.id}" ${S.adminSel.templates.has(t.id) ? 'checked' : ''}></td><td><b>${t.title}</b>${t.description ? h`<br><small>${t.description.slice(0, 90)}</small>` : ''}</td><td>${t.all ? h`<span class="tag">All roles</span>` : (t.roles || []).map(r => h`<span class="tag" style="margin:2px">${r}</span>`)}</td><td><label class="sw"><input type="checkbox" data-ch="tplactive" data-id="${t.id}" ${t.active ? 'checked' : ''}><span></span></label></td><td><button type="button" class="btn sm" data-act="edittpl" data-id="${t.id}">Edit</button></td></tr>`) : h`<tr><td colspan="5">${emptyStateH('assign', 'No templates yet', 'newtpl', 'Create a template')}</td></tr>`}
     </tbody></table></div>
   </div>`);
 }
@@ -2370,8 +2379,8 @@ function paintAdminImport() {
       <h2>Master Excel / CSV Import</h2>
       <div class="imp-types" style="margin-top:12px">${Object.keys(IMPORT_SCHEMAS).map(k => h`<button type="button" class="imp-type" data-act="imptype" data-k="${k}" aria-pressed="${kind === k}"><b>${IMPORT_SCHEMAS[k].title}</b><small>${IMPORT_SCHEMAS[k].sub}</small></button>`)}</div>
       <div class="twocol">
-        <div class="box stack" style="margin:0"><h3>1. Template</h3><p class="sub">Columns: <code>${schema.cols.join(', ')}</code></p><div class="actions"><button type="button" class="btn primary sm" data-act="dltemplate" data-fmt="xlsx" data-busy="Preparing">Download .xlsx</button><button type="button" class="btn sm" data-act="dltemplate" data-fmt="csv">Download CSV</button></div></div>
-        <div class="box" style="margin:0"><h3>2. Upload</h3><input id="imp-file" type="file" accept=".xlsx,.xls,.csv" hidden><div class="imp-drop" id="imp-drop" data-act="pickimpfile" tabindex="0" role="button"><b>Drop .xlsx, .xls, or .csv here (max 5 MB)</b><small>${S.importFileName || 'Click to browse'}</small></div></div>
+        <div class="box stack m-0"><h3>1. Template</h3><p class="sub">Columns: <code>${schema.cols.join(', ')}</code></p><div class="actions"><button type="button" class="btn primary sm" data-act="dltemplate" data-fmt="xlsx" data-busy="Preparing">Download .xlsx</button><button type="button" class="btn sm" data-act="dltemplate" data-fmt="csv">Download CSV</button></div></div>
+        <div class="box m-0"><h3>2. Upload</h3><input id="imp-file" type="file" accept=".xlsx,.xls,.csv" hidden><div class="imp-drop" id="imp-drop" data-act="pickimpfile" tabindex="0" role="button"><b>Drop .xlsx, .xls, or .csv here (max 5 MB)</b><small>${S.importFileName || 'Click to browse'}</small></div></div>
       </div>
     </section>
     ${prev ? h`<section class="box">
@@ -2538,7 +2547,7 @@ function openConfirmModal(opts) {
       <h2 id="cm-title">${opts.title || 'Confirm action'}</h2>
       ${opts.body ? h`<p class="sub">${opts.body}</p>` : ''}
       ${opts.bodyHtml || ''}
-      ${reqWord ? h`<label class="field" style="margin:0"><span>Type <code>${reqWord}</code> to confirm</span><input id="cm-word" type="text" autocomplete="off" spellcheck="false" placeholder="${reqWord}" autofocus></label>` : ''}
+      ${reqWord ? h`<label class="field m-0"><span>Type <code>${reqWord}</code> to confirm</span><input id="cm-word" type="text" autocomplete="off" spellcheck="false" placeholder="${reqWord}" autofocus></label>` : ''}
       <div class="actions" style="justify-content:flex-end;margin-top:4px">
         ${opts.cancelLabel !== null ? h`<button type="button" class="btn" id="cm-cancel">${opts.cancelLabel || 'Cancel'}</button>` : ''}
         ${opts.altLabel ? h`<button type="button" class="btn" id="cm-alt">${opts.altLabel}</button>` : ''}
@@ -2585,12 +2594,14 @@ function pickerShow(box) {
 }
 
 let CMD_ITEMS = [], CMD_IDX = 0;
-function closeCommandPalette() { const r = $('#cmd-root'); if (r) r.innerHTML = ''; CMD_ITEMS = []; CMD_IDX = 0; }
+function closeCommandPalette() { const r = $('#cmd-root'); if (r) { $('dialog', r)?.close(); r.replaceChildren(); } CMD_ITEMS = []; CMD_IDX = 0; }
 function openCommandPalette() {
   if (!S.token || !S.boot) return;
-  mount($('#cmd-root'), h`<div class="cmd-backdrop" data-act="closecmd"><div class="cmd-box" role="dialog" aria-label="Quick jump"><input id="cmd-in" type="search" placeholder="Jump to view or task…" autofocus><div id="cmd-list" class="cmd-list"></div></div></div>`);
+  mount($('#cmd-root'), h`<dialog class="cmd-box" aria-label="Workspace search" data-act="closecmd"><input id="cmd-in" type="search" aria-label="Search views and loaded tasks" placeholder="Search views and loaded tasks…" autofocus><div id="cmd-list" class="cmd-list"></div></dialog>`);
   paintCommandList('');
-  setTimeout(() => { const i = $('#cmd-in'); if (i) i.focus(); }, 20);
+  const dialog = $('#cmd-root dialog');
+  dialog.addEventListener('cancel', e => { e.preventDefault(); closeCommandPalette(); });
+  dialog.showModal();
 }
 function paintCommandList(query) {
   const q = String(query || '').trim().toLowerCase(), u = S.boot.user || {};
@@ -2606,7 +2617,7 @@ function paintCommandList(query) {
   if (u.isNazim || u.isAdmin) list.push({ label: 'Email & reminders', sub: 'Digests, schedules & queue', run: () => showView('mail') });
   if (u.isAdmin) list.push({ label: 'Administration', sub: 'People, roles, locations, import & backup', run: () => showView('admin') });
   list.push({ label: 'Profile & settings', sub: 'Theme, density, password & sessions', run: () => showView('profile') });
-  ((S.data.mine && S.data.mine.tasks) || []).concat((S.data.team && S.data.team.tasks) || []).slice(0, 20).forEach(t => {
+  ((S.data.mine && S.data.mine.tasks) || []).concat((S.data.team && S.data.team.tasks) || []).forEach(t => {
     list.push({ label: safeTaskTitle(t), sub: `${t.TaskID} · ${t.AssignedToName} · ${t.Status}`, run: () => openTask(t.TaskID) });
   });
   CMD_ITEMS = list.filter(x => !q || (x.label + ' ' + x.sub).toLowerCase().includes(q)).slice(0, 12);
@@ -2685,6 +2696,10 @@ const ACT = {
   },
   mineview: el => { S.taskView.mine = el.dataset.v; store.set('tm.v.mine', el.dataset.v); renderMyTasks(); },
   minechip: el => { const k = el.dataset.k; S.filters.mine = k === 'all' ? {} : k === 'Overdue' ? { overdue: true } : { status: k }; renderMyTasks(); },
+  clearminefilters: () => { S.filters.mine = {}; renderMyTasks(); $('#mine-search')?.focus(); },
+  clearboardfilters: () => { S.teamBoardOwner = ''; S.teamBoardQuery = ''; renderTeamBoard(); $('#tb-q')?.focus(); },
+  clearfindday: () => { S.calDay.findtasks = ''; renderFindResults(); },
+  clearfindfilters: () => { S.filters.findtasks = {}; renderFindTasks(); $('#ft-search')?.focus(); return loadList('team', { silent: true }); },
   refreshmine: el => busy(el, () => loadList('mine', { silent: true, forceRefresh: true })),
   refreshteam: el => busy(el, () => ensureTeamFresh(true).then(() => rerenderCurrentTaskView())),
   loadmoremine: el => busy(el, () => loadList('mine', { append: true })),
@@ -2822,7 +2837,7 @@ const ACT = {
   signoutall: () => signOut(true),
   pick: el => { const box = el.closest('.picker'); $('.pin', box).value = el.textContent; $('.pval', box).value = el.dataset.c; $('.plist', box).hidden = true; },
   opencmd: () => openCommandPalette(),
-  closecmd: (el, e) => { if (e.target.classList.contains('cmd-backdrop')) closeCommandPalette(); },
+  closecmd: (el, e) => { if (e.target === el) { const r = el.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeCommandPalette(); } },
   runcmd: el => { const it = CMD_ITEMS[Number(el.dataset.i)]; closeCommandPalette(); if (it && it.run) it.run(); },
   restart: () => start()
 };
@@ -2902,7 +2917,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeCommandPalette(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); if (CMD_ITEMS.length) { CMD_IDX = (CMD_IDX + 1) % CMD_ITEMS.length; paintCommandList($('#cmd-in').value); } }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (CMD_ITEMS.length) { CMD_IDX = (CMD_IDX - 1 + CMD_ITEMS.length) % CMD_ITEMS.length; paintCommandList($('#cmd-in').value); } }
-    else if (e.key === 'Enter') { e.preventDefault(); const it = CMD_ITEMS[CMD_IDX]; closeCommandPalette(); if (it && it.run) it.run(); }
+    else if (e.key === 'Enter' && e.target.id === 'cmd-in') { e.preventDefault(); const it = CMD_ITEMS[CMD_IDX]; closeCommandPalette(); if (it && it.run) it.run(); }
     return;
   }
   const isIn = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement && document.activeElement.tagName);
@@ -2925,7 +2940,7 @@ document.addEventListener('input', e => {
   if (el.id === 'cmd-in') { CMD_IDX = 0; paintCommandList(el.value); return; }
   if (el.id === 'mine-search') { S.filters.mine.search = el.value.trim(); paintMyResults(); return; }
   if (el.id === 'follow-q') { S.followQuery = el.value; renderFollowUps(); return; }
-  if (el.id === 'tb-q') { S.teamBoardQuery = el.value; renderTeamBoard(); return; }
+  if (el.id === 'tb-q') { S.teamBoardQuery = el.value; paintTeamBoardResults(); return; }
   if (el.id === 'ft-search') { if (el.value.trim()) S.filters.findtasks.search = el.value.trim(); else delete S.filters.findtasks.search; applyFindFilter(); return; }
   if (el.id === 'as-pq') { S.assignDraft.searchPeople = el.value; paintAssignPeopleList(); return; }
   if (el.id === 'as-tq') { S.assignDraft.searchTpl = el.value; syncAssignSelectionUI(); return; }
@@ -2939,7 +2954,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.id === 'tb-owner') { S.teamBoardOwner = el.value; renderTeamBoard(); return; }
+  if (el.id === 'tb-owner') { S.teamBoardOwner = el.value; paintTeamBoardResults(); return; }
   if (el.id === 'wl-emp') { S.workloadOwner = el.value; paintWorkloadBody(); return; }
   if (el.id === 'dash-grp') { S.dashGroup = el.value; paintDashboard(); return; }
   if (el.id === 'as-prio') { S.assignDraft.priority = el.value; return; }
