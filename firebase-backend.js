@@ -4858,6 +4858,8 @@
         states: states.filter(s => s.Active).map(s => ({ State: s.State, Region: s.Region })),
         divisions: divisions.filter(d => d.Active).map(d => ({ Division: d.Division, State: d.State, Region: d.Region })),
         existingCodes: Object.keys(hier.byCode),
+        activeCodes: Object.values(hier.byCode).filter(e => e.Active === 'Y').map(e => e.EmpCode),
+        meCode: String(user.EmpCode || ''),
         existingEmails: Object.values(hier.byCode).map(e => String(e.Email || '').toLowerCase()).filter(Boolean),
         existingTemplateTitles: tpls.map(t => t.title.toLowerCase()),
         peopleCount: Object.keys(hier.byCode).length
@@ -5262,6 +5264,253 @@
       const skipped = results.filter(x => x.status === 'SKIPPED').length;
       const failed = results.filter(x => x.status === 'FAILED').length;
       return { ok: true, created, skipped, failed, results };
+    },
+
+    apiImportTasks: async function (token, rows) {
+      const { user } = await tmAuth_(token);
+      const access = await tmAccess_(user);
+      if (!access.admin) throw new Error('Administrator access is required.');
+      if (!Array.isArray(rows) || !rows.length) throw new Error('No task rows provided.');
+      if (rows.length > 200) throw new Error('You can import at most 200 tasks in one upload.');
+
+      const isConfidential = true;
+      if (!window.CryptoVault || !window.CryptoVault.isUnlocked(user.EmpCode)) {
+        throw new Error('Unlock your encryption vault before importing confidential tasks.');
+      }
+
+      const [hier, cfg] = await Promise.all([tmHierarchyLive_(), tmConfigLive_()]);
+      const directory = hier.byCode;
+      const upperCodeMap = {};
+      Object.keys(directory).forEach(c => { upperCodeMap[c.toUpperCase()] = c; });
+      const limits = tmPriorityLimits_(cfg);
+
+      const existingPrioCounts = {};
+      const getOpenPrioCounts = async targetCode => {
+        if (existingPrioCounts[targetCode]) return existingPrioCounts[targetCode];
+        const counts = { Urgent: 0, High: 0, Normal: 0, Low: 0 };
+        const teamCache = _TASK_CACHE[access.code + ':team'];
+        let list = null;
+        if (teamCache && (Date.now() - teamCache.ts) < TASK_CACHE_TTL_MS) {
+          list = teamCache.tasks.filter(t => String(t.AssignedTo) === targetCode && String(t.Status || 'Pending') !== 'Completed');
+        } else {
+          const snap = await db.collection('tasks')
+            .where('AssignedTo', '==', targetCode)
+            .where('Status', 'in', ['Pending', 'In Progress'])
+            .get();
+          list = [];
+          snap.forEach(d => list.push(d.data()));
+        }
+        list.forEach(t => {
+          const pr = tmNormPriority_(t.Priority);
+          counts[pr] = (counts[pr] || 0) + 1;
+        });
+        existingPrioCounts[targetCode] = counts;
+        return counts;
+      };
+
+      const batchPrioCounts = {};
+      const validSpecs = [];
+      const results = [];
+
+      for (let idx = 0; idx < rows.length; idx++) {
+        const raw = rows[idx] || {};
+        const rowNum = Number(raw._row) || (idx + 2);
+        const title = tmClip_(raw.Title, 200);
+        if (!title) {
+          results.push({ row: rowNum, key: '(blank)', status: 'FAILED', message: 'Title is required.' });
+          continue;
+        }
+
+        const rawTarget = tmClip_(raw.AssignedTo, 30).toUpperCase();
+        const target = upperCodeMap[rawTarget] || rawTarget;
+        const emp = directory[target];
+        if (!target || !emp || emp.Active !== 'Y') {
+          results.push({ row: rowNum, key: rawTarget || title, status: 'FAILED', message: `Active employee "${rawTarget || '(blank)'}" not found.` });
+          continue;
+        }
+
+        const due = tmParseDay_(raw.DueDate) || tmAsDate_(raw.DueDate);
+        if (!due) {
+          results.push({ row: rowNum, key: title, status: 'FAILED', message: 'Valid DueDate is required (DD/MM/YYYY or YYYY-MM-DD).' });
+          continue;
+        }
+
+        const prioRaw = String(raw.Priority == null ? '' : raw.Priority).trim();
+        let priority = 'Normal';
+        if (prioRaw) {
+          const hit = TM_PRIORITIES.find(x => x.toLowerCase() === prioRaw.toLowerCase());
+          if (!hit) {
+            results.push({ row: rowNum, key: title, status: 'FAILED', message: `Invalid Priority "${prioRaw}". Use Urgent, High, Normal, or Low.` });
+            continue;
+          }
+          priority = hit;
+        }
+
+        const statusRaw = String(raw.Status == null ? '' : raw.Status).trim();
+        let status = 'Pending';
+        if (statusRaw) {
+          const hitSt = TM_STATUSES.find(x => x.toLowerCase() === statusRaw.toLowerCase());
+          if (!hitSt) {
+            results.push({ row: rowNum, key: title, status: 'FAILED', message: `Invalid Status "${statusRaw}". Use Pending, In Progress, or Completed.` });
+            continue;
+          }
+          status = hitSt;
+        }
+
+        if ((priority === 'Urgent' || priority === 'High') && target === String(user.EmpCode)) {
+          results.push({ row: rowNum, key: title, status: 'FAILED', message: 'Urgent and High priority cannot be set on self-assigned tasks.' });
+          continue;
+        }
+
+        if (status !== 'Completed' && limits[priority] > 0) {
+          const ex = await getOpenPrioCounts(target);
+          const bMap = (batchPrioCounts[target] = batchPrioCounts[target] || { Urgent: 0, High: 0, Normal: 0, Low: 0 });
+          const openTotal = (ex[priority] || 0) + (bMap[priority] || 0);
+          if (openTotal + 1 > limits[priority]) {
+            results.push({ row: rowNum, key: title, status: 'FAILED', message: `${target} reached active ${priority} limit (${limits[priority]}).` });
+            continue;
+          }
+          bMap[priority]++;
+        }
+
+        validSpecs.push({
+          rowNum,
+          target,
+          emp,
+          title,
+          description: tmClip_(raw.Description, 2000),
+          due,
+          priority,
+          status
+        });
+      }
+
+      const now = new Date();
+      const targetKeyCache = {};
+      const taskWrites = [];
+      const subWrites = [];
+      const createdTasks = [];
+
+      for (const sp of validSpecs) {
+        const emp = sp.emp;
+        const watcherCodes = getWatcherCodes_(sp.target, user.EmpCode, hier);
+        const taskId = 'TSK-' + tmDayKey_(now).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+
+        if (!targetKeyCache[sp.target]) {
+          const allowedCodes = await getAllowedKeyCodes_(sp.target, user.EmpCode, hier);
+          const jwks = await fetchPublicKeys_(allowedCodes);
+          if (!jwks[user.EmpCode] && window.CryptoVault.getPublicJwk && window.CryptoVault.getPublicJwk()) {
+            jwks[user.EmpCode] = window.CryptoVault.getPublicJwk();
+          }
+          targetKeyCache[sp.target] = { allowedCodes, jwks };
+        }
+        const { allowedCodes, jwks } = targetKeyCache[sp.target];
+        const dek = await window.CryptoVault.generateDek();
+        const keyEnvelopes = await window.CryptoVault.wrapDekForRecipients(dek, jwks);
+        const titleEnc = await window.CryptoVault.encryptText(dek, sp.title);
+        const descEnc = sp.description ? await window.CryptoVault.encryptText(dek, sp.description) : null;
+
+        const isSelf = sp.target === String(user.EmpCode);
+        const receivedAt = sp.status === 'Pending' ? (isSelf ? now : null) : now;
+        const completedAt = sp.status === 'Completed' ? now : null;
+
+        const taskData = {
+          TaskID: taskId,
+          Title: '[Confidential Task]',
+          Description: '',
+          IsConfidential: true,
+          TitleEnc: titleEnc,
+          DescriptionEnc: descEnc,
+          KeyEnvelopes: keyEnvelopes,
+          AllowedCodes: allowedCodes,
+          WatcherCodes: watcherCodes,
+          AssignedBy: user.EmpCode,
+          AssignedTo: sp.target,
+          Region: emp.Region || '',
+          State: emp.State || '',
+          Division: emp.Division || '',
+          DueDate: sp.due,
+          Priority: sp.priority,
+          Status: sp.status,
+          ReceivedAt: receivedAt,
+          CreatedAt: now,
+          UpdatedAt: tmServerTs_(),
+          CompletedAt: completedAt,
+          ReopenCount: 0,
+          LastReminderAt: null,
+          ReminderCount: 0
+        };
+
+        taskWrites.push({ ref: db.collection('tasks').doc(taskId), data: taskData });
+        subWrites.push({
+          ref: db.collection('taskHistory').doc(),
+          data: {
+            Timestamp: now,
+            TaskID: taskId,
+            ActorEmpCode: user.EmpCode,
+            ActorName: user.EmpName,
+            Action: 'TASK_CREATED',
+            Details: JSON.stringify({ assignedTo: sp.target, imported: true, confidential: isConfidential }),
+            WatcherCodes: watcherCodes
+          }
+        });
+
+        createdTasks.push({
+          TaskID: taskId,
+          Title: sp.title,
+          Description: sp.description,
+          IsConfidential: true,
+          DecryptLocked: false,
+          AssignedBy: String(user.EmpCode),
+          AssignedByName: String(user.EmpName || user.EmpCode),
+          AssignedTo: String(emp.EmpCode || sp.target),
+          AssignedToName: String(emp.EmpName || sp.target),
+          SelfAssigned: isSelf,
+          GivenByNazim: !isSelf && String(emp.Nazim || '') === String(user.EmpCode),
+          Region: String(emp.Region || ''),
+          State: String(emp.State || ''),
+          Division: String(emp.Division || ''),
+          Due: tmDayKey_(sp.due),
+          Priority: sp.priority,
+          Status: sp.status,
+          Overdue: tmOverdue_(sp.due, sp.status),
+          Created: tmStamp_(now),
+          Updated: tmStamp_(now),
+          ReceivedAt: tmStamp_(receivedAt),
+          NeedsAck: false,
+          Completed: tmStamp_(completedAt),
+          Reminders: 0,
+          LastReminder: '',
+          CanUpdate: tmCanUpdate_(access, taskData),
+          CanManage: tmCanManage_(access, taskData),
+          CanDelete: tmCanDelete_(access, taskData),
+          CanRemind: tmCanRemind_(access, taskData),
+          Mine: isSelf
+        });
+
+        results.push({ row: sp.rowNum, key: `${sp.target}: ${sp.title}`, status: 'CREATED', message: `${taskId} (${sp.status}, ${sp.priority})` });
+      }
+
+      if (taskWrites.length) {
+        for (let i = 0; i < taskWrites.length; i += 450) {
+          const b = db.batch();
+          taskWrites.slice(i, i + 450).forEach(w => b.set(w.ref, w.data));
+          await b.commit();
+        }
+        for (let i = 0; i < subWrites.length; i += 450) {
+          const b = db.batch();
+          subWrites.slice(i, i + 450).forEach(w => b.set(w.ref, w.data));
+          await b.commit();
+        }
+        taskWrites.forEach(w => upsertTaskInCache_(Object.assign({ id: w.data.TaskID }, w.data, { UpdatedAt: now })));
+        await tmAudit_(user.EmpCode, 'TASKS_BULK_IMPORT', 'tasks', { created: createdTasks.length });
+      }
+
+      results.sort((a, b) => a.row - b.row);
+      const created = createdTasks.length;
+      const skipped = results.filter(x => x.status === 'SKIPPED').length;
+      const failed = results.filter(x => x.status === 'FAILED').length;
+      return { ok: true, created, skipped, failed, results, createdTasks };
     },
 
     // 15. Password & Session
