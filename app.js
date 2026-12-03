@@ -652,8 +652,12 @@ const ICONS = {
 function iconH(key) {
   return h`<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[key]}"/></svg>`;
 }
+function canAssignTeam() {
+  const u = S.boot && S.boot.user;
+  return !!(u && (u.isAdmin || u.isNazim));
+}
 function emptyStateH(icon, title, action, label) {
-  return h`<div class="empty-state">${iconH(icon)}<h3>${title}</h3><button type="button" class="btn sm" data-act="${action}">${label}</button></div>`;
+  return h`<div class="empty-state">${iconH(icon)}<h3>${title}</h3>${action && label ? h`<button type="button" class="btn sm" data-act="${action}">${label}</button>` : ''}</div>`;
 }
 function navBtn(v, label, badge) {
   const bHtml = v === 'mine' ? h`<span id="nav-badge-mine" class="nav-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : (badge ? h`<span class="nav-badge num">${badge}</span>` : '');
@@ -727,7 +731,7 @@ function renderApp() {
 function showView(v) {
   const u = S.boot && S.boot.user; if (!u) return;
   const teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
-  if (v === 'assign') { showView('mine'); if (teamMgr) openAssignDrawer(); return; }
+  if (v === 'assign') { showView('mine'); if (canAssignTeam()) openAssignDrawer(); return; }
   if (['followups', 'teamboard'].includes(v) && !teamMgr) v = 'mine';
   if (['findtasks', 'dashboard', 'workload', 'mail', 'admin'].includes(v) && !u.isAdmin) v = 'mine';
   if (v !== 'findtasks' && S.data.findtasks?.loading) S.data.findtasks = null;
@@ -993,7 +997,7 @@ function renderMyTasks(movedId) {
       <div class="actions">
         ${ackIds.length > 1 ? h`<button type="button" class="btn danger" data-act="ackall" data-busy="Confirming">Confirm ${ackIds.length} pending receipts</button>` : ''}
         <button type="button" class="btn" data-act="refreshmine" data-busy="Refreshing">↻ Refresh</button>
-        ${u.hasTeam ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${u.hasTeam || u.isNazim || u.isAdmin ? '' : 'employee-create'}" data-act="openselftask">+ New task</button>`}
+        ${canAssignTeam() ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${teamMgr ? '' : 'employee-create'}" data-act="openselftask">+ New task</button>`}
       </div>
     </div>
     <section class="focus-card" aria-label="Next task">
@@ -1222,7 +1226,7 @@ function renderFollowUps() {
       <div><div class="overline">Supervisor</div><h1>Follow-ups</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
+        ${canAssignTeam() ? h`<button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : ''}
       </div>
     </div>
     <div class="row">
@@ -1297,7 +1301,7 @@ function renderTeamBoard(movedId) {
       <div><div class="overline">Supervisor</div><h1>Team board</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
+        ${canAssignTeam() ? h`<button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : ''}
       </div>
     </div>
     <div class="tools">
@@ -1313,7 +1317,8 @@ function paintTeamBoardResults(movedId) {
   const visible = ((d && d.tasks) || []).filter(t => (!S.teamBoardOwner || t.AssignedTo === S.teamBoardOwner) && (!q || [safeTaskTitle(t), t.AssignedToName, t.TaskID].join(' ').toLowerCase().includes(q)));
   mount($('#team-board-results'), !d ? h`<div class="sk" style="height:220px"></div>` : visible.length ? kanbanBoardH(visible, 'team', movedId)
       : q || S.teamBoardOwner ? emptyStateH('findtasks', 'No matching team tasks', 'clearboardfilters', 'Clear filters')
-      : emptyStateH('teamboard', 'No team tasks loaded', 'openassign', 'Assign a task'));
+      : canAssignTeam() ? emptyStateH('teamboard', 'No team tasks loaded', 'openassign', 'Assign a task')
+      : emptyStateH('teamboard', 'No area tasks loaded'));
 }
 
 /* ================= Find Tasks (List + Calendar + Bulk Actions + Older Completed) ================= */
@@ -1542,7 +1547,7 @@ function syncAssignSelectionUI() {
 }
 function openAssignDrawer() {
   const u = S.boot && S.boot.user;
-  if (!u || !u.hasTeam) return openSelfTaskDrawer();
+  if (!canAssignTeam()) return openSelfTaskDrawer();
   const d = S.assignDraft;
   if (u.EmpCode) d.assignees.delete(u.EmpCode);
   const allowHigh = canUseHighPriority(Array.from(d.assignees));
@@ -2753,7 +2758,7 @@ function paintCommandList(query) {
   if (u.hasTeam || u.isNazim || u.isAdmin) {
     list.push({ label: 'Follow-ups', sub: 'Overdue, receipt pending & due today', run: () => showView('followups') });
     list.push({ label: 'Team board', sub: 'Team Kanban board', run: () => showView('teamboard') });
-    list.push({ label: 'Assign task (side panel)', sub: 'Assign tasks to team members', run: () => openAssignDrawer() });
+    if (canAssignTeam()) list.push({ label: 'Assign task (side panel)', sub: 'Assign tasks to team members', run: () => openAssignDrawer() });
   }
   if (u.isAdmin) {
     list.push({ label: 'Find tasks', sub: 'Search, calendar & bulk actions', run: () => showView('findtasks') });
@@ -3111,7 +3116,7 @@ document.addEventListener('keydown', e => {
   }
   if ((e.key === 'n' || e.key === 'N') && !isIn && !e.ctrlKey && !e.metaKey && S.boot && S.boot.user) {
     e.preventDefault();
-    if (S.boot.user.hasTeam) openAssignDrawer(); else openSelfTaskDrawer();
+    if (canAssignTeam()) openAssignDrawer(); else openSelfTaskDrawer();
   }
   if (e.key === 'Enter' && e.target.id === 'as-title') { e.preventDefault(); ACT['as-addtitle'](); }
 });
