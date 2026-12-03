@@ -565,7 +565,7 @@ function showLogin(msg) {
         <form id="login-form" data-form="login" novalidate>
           <h1>Sign in</h1>
           <p class="intro">Access your encrypted task workspace.</p>
-          <div class="field"><label for="li-id">Email or employee code</label><input id="li-id" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="you@company.com or EMP-101" required autofocus><p class="field-err" id="li-id-err"></p></div>
+          <div class="field"><label for="li-id">Email or employee code</label><input id="li-id" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="you@company.com or 10001" required autofocus><p class="field-err" id="li-id-err"></p></div>
           <div class="field"><label for="li-pw">Password</label><div class="pw-wrap"><input id="li-pw" type="password" autocomplete="current-password" maxlength="100" required><button class="pw-toggle" type="button" data-act="togglepw" aria-label="Show password">Show</button></div><p class="field-err" id="li-pw-err"></p></div>
           <div style="display:flex;justify-content:flex-end;margin:-6px 0 8px"><button type="button" class="link" style="font-size:13px" data-act="forgotpw">Forgot password?</button></div>
           <div id="li-err" class="notice bad" role="alert" ${msg ? '' : 'hidden'}>${msg || ''}</div>
@@ -574,7 +574,7 @@ function showLogin(msg) {
         <form id="forgot-form" data-form="forgotpw" hidden novalidate>
           <h1>Reset password</h1>
           <p class="intro">Enter your Employee Code or email address to receive a reset link.</p>
-          <div class="field"><label for="fp-id">Email or employee code</label><input id="fp-id" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="you@company.com or EMP-101" required></div>
+          <div class="field"><label for="fp-id">Email or employee code</label><input id="fp-id" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="you@company.com or 10001" required></div>
           <p class="hint" style="margin-bottom:14px">Note: If you reset a forgotten password on a new device without a cached vault key, use your saved Recovery Key after signing in to unlock older confidential tasks.</p>
           <div id="fp-msg" class="notice" role="status" hidden></div>
           <div class="actions">
@@ -763,8 +763,8 @@ function renderProfile() {
         <div><h2 id="prof-name">${u.EmpName}</h2><small>${u.EmpCode}${u.Email ? ' · ' + u.Email : ''}</small></div>
       </div>
       <dl class="profile-facts">
-        <div><dt>Role</dt><dd>${u.Role || '—'}</dd></div>
-        <div><dt>App role</dt><dd>${u.AppRole || 'User'}</dd></div>
+        <div><dt>Role</dt><dd>${u.Role || '—'}${u.isNazim ? ' (Nazim)' : ''}</dd></div>
+        <div><dt>Area task access</dt><dd>${u.AppRole && u.AppRole !== 'User' ? u.AppRole.replace(' Admin', ' tasks') : 'Team / own tasks'}</dd></div>
         <div><dt>Location</dt><dd>${loc}</dd></div>
         <div><dt>Manager (Nazim)</dt><dd>${u.NazimName || u.Nazim || '—'}</dd></div>
       </dl>
@@ -1502,7 +1502,8 @@ function tplAllowsRole(tpl, role) {
   return !role || tpl.roles.includes(role);
 }
 function assignFilteredPeople() {
-  const assignable = (S.boot.people || []).filter(p => p.a), q = (S.assignDraft.searchPeople || '').trim().toLowerCase();
+  const meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
+  const assignable = (S.boot.people || []).filter(p => p.a && p.c !== meCode), q = (S.assignDraft.searchPeople || '').trim().toLowerCase();
   return assignable.filter(p => !q || [p.n, p.c, p.r].join(' ').toLowerCase().includes(q));
 }
 function paintAssignPeopleList() {
@@ -1523,7 +1524,7 @@ function paintAssignQueuedTitles() {
   mount(box, list.length ? h`<div class="chips" style="margin:8px 0 0">${list.map((tt, idx) => h`<span class="chip">${tt} <button type="button" style="border:0;background:transparent;padding:0 0 0 4px" data-act="as-rmtitle" data-i="${idx}" aria-label="Remove">✕</button></span>`)}</div>` : '');
 }
 function syncAssignSelectionUI() {
-  const d = S.assignDraft, assignable = (S.boot.people || []).filter(p => p.a);
+  const d = S.assignDraft, meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '', assignable = (S.boot.people || []).filter(p => p.a && p.c !== meCode);
   const selPeople = assignable.filter(p => d.assignees.has(p.c));
   const selRoles = Array.from(new Set(selPeople.map(p => p.r).filter(Boolean)));
   const head = $('#as-rec-head');
@@ -1543,6 +1544,7 @@ function openAssignDrawer() {
   const u = S.boot && S.boot.user;
   if (!u || !u.hasTeam) return openSelfTaskDrawer();
   const d = S.assignDraft;
+  if (u.EmpCode) d.assignees.delete(u.EmpCode);
   const allowHigh = canUseHighPriority(Array.from(d.assignees));
   if (!allowHigh && (d.priority === 'Urgent' || d.priority === 'High')) d.priority = 'Normal';
   const prios = allowHigh ? ['Low', 'Normal', 'High', 'Urgent'] : ['Low', 'Normal'];
@@ -1578,7 +1580,7 @@ function openAssignDrawer() {
       <div class="field">
         <label for="as-prio">Priority</label>
         <select id="as-prio">${prios.map(pr => h`<option value="${pr}" ${pr === d.priority ? 'selected' : ''}>${pr}</option>`)}</select>
-        <small id="as-prio-hint" class="hint" ${allowHigh ? 'hidden' : ''}>Urgent/High hidden for self-tasks or non-Nazim accounts.</small>
+        <small id="as-prio-hint" class="hint" ${allowHigh ? 'hidden' : ''}>Urgent/High hidden for non-Nazim accounts.</small>
       </div>
       <label class="check" style="border:0;padding:4px 0 0"><input type="checkbox" id="as-notify" ${d.notify ? 'checked' : ''}><span>Send email notification on assign</span></label>
     </section>
@@ -1637,7 +1639,8 @@ async function submitAssignBatch(btn) {
   const titles = d.titles.slice();
   if (d.titleInput.trim()) titles.push(d.titleInput.trim());
   const tplIds = Array.from(d.tpl._all || []);
-  const targets = Array.from(d.assignees);
+  const meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
+  const targets = Array.from(d.assignees).filter(c => c !== meCode);
   if (!targets.length || (!titles.length && !tplIds.length)) {
     if (err) { err.textContent = 'Select at least one employee and provide a task title or template.'; err.hidden = false; }
     return;
@@ -2069,7 +2072,7 @@ function admHeadChkH(kind, keys, part) {
 function admVisibleKeys(kind, part) {
   if (kind === 'people') {
     const q = (S.admin.q || '').toLowerCase(), meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
-    return (S.admin.people || []).filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300).filter(p => p.EmpCode !== meCode && p.EmpCode !== 'ADMIN').map(p => p.EmpCode);
+    return (S.admin.people || []).filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.IsNazim === 'Y' ? 'nazim ' : '') + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300).filter(p => p.EmpCode !== meCode && p.EmpCode !== 'ADMIN').map(p => p.EmpCode);
   }
   if (kind === 'templates') return (S.admin.tpls || []).map(t => t.id);
   if (kind === 'roles') { const inUse = S.admin.roleInUse || {}; return (S.admin.roles || []).filter(r => r.isNew || (!inUse[r.Role] && r.Role !== 'Admin')).map(roleSelKey); }
@@ -2168,7 +2171,7 @@ async function adminOverview() {
 
 async function adminPeople() {
   const r = await api('apiAdminPeople', S.token); if (!inAdmin('people')) return;
-  S.admin.people = r.people; S.admin.roleNames = r.roles; S.admin.regionNames = r.regions; S.admin.states = r.states || []; S.admin.divisions = r.divisions || []; S.admin.indiaStates = r.indiaStates || INDIA_STATES_ALL; S.admin.appRoles = r.appRoles || ['User', 'Division Admin', 'State Admin', 'Region Admin']; S.admin.q = S.admin.q || '';
+  S.admin.people = r.people; S.admin.roleNames = r.roles; S.admin.regionNames = r.regions; S.admin.states = r.states || []; S.admin.divisions = r.divisions || []; S.admin.indiaStates = r.indiaStates || INDIA_STATES_ALL; S.admin.q = S.admin.q || '';
   const valid = new Set((r.people || []).map(p => p.EmpCode));
   Array.from(S.adminSel.people).forEach(c => { if (!valid.has(c)) S.adminSel.people.delete(c); });
   mount($('#adm'), h`<div class="box">
@@ -2184,14 +2187,14 @@ async function adminPeople() {
 function paintPeople() {
   const q = (S.admin.q || '').toLowerCase(), by = {}; (S.admin.people || []).forEach(p => { by[p.EmpCode] = p; });
   const meCode = S.boot && S.boot.user ? S.boot.user.EmpCode : '';
-  const rows = (S.admin.people || []).filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300);
+  const rows = (S.admin.people || []).filter(p => !q || (p.EmpName + ' ' + p.EmpCode + ' ' + p.Role + ' ' + (p.IsNazim === 'Y' ? 'nazim ' : '') + (p.AppRole || '') + ' ' + p.Region + ' ' + (p.State || '') + ' ' + (p.Division || '')).toLowerCase().includes(q)).slice(0, 300);
   const selKeys = rows.filter(p => p.EmpCode !== meCode && p.EmpCode !== 'ADMIN').map(p => p.EmpCode);
   if ($('#pe-all-th')) mount($('#pe-all-th'), admHeadChkH('people', selKeys, ''));
   if ($('#adm-bulk-people')) mount($('#adm-bulk-people'), admBulkBarH('people', S.adminSel.people.size));
   mount($('#ptbody'), rows.length ? h`${rows.map(p => {
     const loc = [p.Region, p.State, p.Division].filter(Boolean).join(' › ');
     const canDel = p.EmpCode !== meCode && p.EmpCode !== 'ADMIN';
-    return h`<tr class="click" data-act="editperson" data-c="${p.EmpCode}"><td class="chk-col" data-act="admnoop">${canDel ? h`<input type="checkbox" data-act="admselect" data-kind="people" data-k="${p.EmpCode}" ${S.adminSel.people.has(p.EmpCode) ? 'checked' : ''} aria-label="Select ${p.EmpName}">` : ''}</td><td><b>${p.EmpName}</b><br><small>${p.Email}</small></td><td>${p.EmpCode}</td><td><b>${p.Role}</b>${p.AppRole && p.AppRole !== 'User' ? h`<br><small>${p.AppRole}</small>` : ''}</td><td>${loc || '—'}</td><td>${p.Nazim ? (by[p.Nazim] ? by[p.Nazim].EmpName : p.Nazim) : '—'}</td><td>${p.Active === 'Y' ? h`<span class="tag green">Active</span>` : h`<span class="tag red">Off</span>`}</td><td data-act="admnoop">${canDel ? h`<button type="button" class="btn danger sm" data-act="delperson" data-c="${p.EmpCode}" data-n="${p.EmpName}">Delete</button>` : ''}</td></tr>`;
+    return h`<tr class="click" data-act="editperson" data-c="${p.EmpCode}"><td class="chk-col" data-act="admnoop">${canDel ? h`<input type="checkbox" data-act="admselect" data-kind="people" data-k="${p.EmpCode}" ${S.adminSel.people.has(p.EmpCode) ? 'checked' : ''} aria-label="Select ${p.EmpName}">` : ''}</td><td><b>${p.EmpName}</b><br><small>${p.Email}</small></td><td>${p.EmpCode}</td><td><b>${p.Role}</b>${p.IsNazim === 'Y' ? h` <span class="tag">Nazim</span>` : ''}${p.AppRole && p.AppRole !== 'User' ? h`<br><small>Area view: ${p.AppRole.replace(' Admin', '')}</small>` : ''}</td><td>${loc || '—'}</td><td>${p.Nazim ? (by[p.Nazim] ? by[p.Nazim].EmpName : p.Nazim) : '—'}</td><td>${p.Active === 'Y' ? h`<span class="tag green">Active</span>` : h`<span class="tag red">Off</span>`}</td><td data-act="admnoop">${canDel ? h`<button type="button" class="btn danger sm" data-act="delperson" data-c="${p.EmpCode}" data-n="${p.EmpName}">Delete</button>` : ''}</td></tr>`;
   })}` : h`<tr><td colspan="8" class="sub">No matching employees.</td></tr>`);
 }
 function personStateOptionsHtml(reg, cur) {
@@ -2205,19 +2208,19 @@ function personDivisionOptionsHtml(reg, st, cur) {
   return '<option value="">' + (st ? 'Choose division…' : 'Select State first…') + '</option>' + all.map(d => `<option value="${esc(d)}" ${d === cur ? 'selected' : ''}>${esc(d)}</option>`).join('') + (reg && st ? '<option value="__NEW__">+ Add Division…</option>' : '');
 }
 function openPerson(code) {
-  const p = code ? S.admin.people.find(x => x.EmpCode === code) : { EmpCode: '', EmpName: '', Nazim: '', Division: '', State: '', Region: '', Role: '', AppRole: 'User', Email: '', Active: 'Y' }, isNew = !code;
-  const src = (S.admin.people || []).filter(x => x.Active === 'Y' && x.EmpCode !== code).map(x => ({ c: x.EmpCode, n: x.EmpName, r: x.Role, g: x.Region }));
-  const appRoles = S.admin.appRoles || ['User', 'Division Admin', 'State Admin', 'Region Admin'];
+  const p = code ? S.admin.people.find(x => x.EmpCode === code) : { EmpCode: '', EmpName: '', Nazim: '', Division: '', State: '', Region: '', Role: '', AppRole: 'User', ViewAreaTasks: 'N', IsNazim: 'N', Email: '', Active: 'Y' }, isNew = !code;
+  const src = (S.admin.people || []).filter(x => x.Active === 'Y' && x.EmpCode !== code && (x.IsNazim === 'Y' || x.EmpCode === p.Nazim)).map(x => ({ c: x.EmpCode, n: x.EmpName, r: x.Role, g: x.Region }));
   const regOpts = (S.admin.regionNames || []).slice(); if (p.Region && !regOpts.includes(p.Region)) regOpts.unshift(p.Region);
   const stOpts = (S.admin.states || []).filter(s => p.Region && s.Region === p.Region).map(s => s.State); if (p.State && !stOpts.includes(p.State)) stOpts.unshift(p.State);
   const dvOpts = (S.admin.divisions || []).filter(d => p.Region && d.Region === p.Region && (!p.State || d.State === p.State)).map(d => d.Division); if (p.Division && !dvOpts.includes(p.Division)) dvOpts.unshift(p.Division);
   const indiaStates = getIndiaStates();
 
   openDrawer(dheadH(isNew ? 'Add person' : p.EmpName, isNew ? '' : p.EmpCode), h`<form id="personForm" data-form="saveperson" data-new="${isNew ? '1' : ''}">
-    <div class="two"><label class="field"><span>Employee code</span><input id="pe-code" value="${p.EmpCode}" ${isNew ? 'autofocus' : 'readonly'} required maxlength="30"></label><label class="field"><span>Full name</span><input id="pe-name" value="${p.EmpName}" required maxlength="100"></label></div>
-    <div class="two">
-      <label class="field"><span>Job Role</span><select id="pe-role" required><option value="">Choose…</option>${(S.admin.roleNames || []).map(r => h`<option value="${r}" ${r === p.Role ? 'selected' : ''}>${r}</option>`)}</select></label>
-      <label class="field"><span>App Role</span><select id="pe-approle">${appRoles.map(ar => h`<option value="${ar}" ${(p.AppRole || 'User') === ar ? 'selected' : ''}>${ar}</option>`)}</select></label>
+    <div class="two"><label class="field"><span>Employee code</span><input id="pe-code" value="${p.EmpCode}" placeholder="${isNew ? 'e.g. 10001' : ''}" ${isNew ? 'inputmode="numeric" pattern="[0-9]+" autofocus' : 'readonly'} required maxlength="12"></label><label class="field"><span>Full name</span><input id="pe-name" value="${p.EmpName}" required maxlength="100"></label></div>
+    <label class="field"><span>Designation / Role</span><select id="pe-role" required><option value="">Choose…</option>${(S.admin.roleNames || []).map(r => h`<option value="${r}" ${r === p.Role ? 'selected' : ''}>${r}</option>`)}</select></label>
+    <div style="display:grid;gap:6px;margin:2px 0 10px">
+      <label class="check" style="border:0"><input id="pe-isnazim" type="checkbox" ${p.IsNazim === 'Y' ? 'checked' : ''}><span><b>Nazim</b> — can supervise employees and view their tasks</span></label>
+      <label class="check" style="border:0"><input id="pe-areaview" type="checkbox" ${(p.ViewAreaTasks === 'Y' || (p.AppRole && p.AppRole !== 'User')) ? 'checked' : ''}><span><b>Area task access</b> — can view all tasks in the selected Division / State / Region</span></label>
     </div>
     <div class="two">
       <div class="field"><span>Region (India)</span>
@@ -2250,9 +2253,11 @@ function openPerson(code) {
 }
 async function savePerson(form, btn) {
   const err = $('#pe-err'); err.hidden = true; const isNew = !!form.dataset.new;
+  const rawCode = ($('#pe-code').value || '').trim().toUpperCase();
+  if (isNew && rawCode !== 'ADMIN' && !/^\d{1,12}$/.test(rawCode)) { err.textContent = 'Employee code must be numbers only (e.g. 10001).'; err.hidden = false; return; }
   const reg = $('#pe-region').value, st = $('#pe-state').value, dv = $('#pe-div').value;
   if (reg === '__NEW__' || st === '__NEW__' || dv === '__NEW__') { err.textContent = 'Finish adding the new Region / State / Division first.'; err.hidden = false; return; }
-  const body = { EmpCode: $('#pe-code').value, EmpName: $('#pe-name').value, Role: $('#pe-role').value, AppRole: $('#pe-approle').value, Region: reg, State: st, Division: dv, Nazim: $('.pval', form).value, Email: $('#pe-email').value, Password: $('#pe-pw').value };
+  const body = { EmpCode: rawCode, EmpName: $('#pe-name').value, Role: $('#pe-role').value, IsNazim: $('#pe-isnazim').checked ? 'Y' : 'N', ViewAreaTasks: $('#pe-areaview').checked ? 'Y' : 'N', Region: reg, State: st, Division: dv, Nazim: $('.pval', form).value, Email: $('#pe-email').value, Password: $('#pe-pw').value };
   if (!isNew) body.Active = $('#pe-active').checked ? 'Y' : 'N';
   await busy(btn, async () => { try { await api('apiSavePerson', S.token, body); closeDrawer(true); toast(isNew ? 'Person added.' : 'Saved.'); if (inAdmin('people')) adminPeople(); } catch (e) { err.textContent = e.message; err.hidden = false; } });
 }
@@ -2407,11 +2412,11 @@ function ensureXlsxLib() {
   return xlsxPromise;
 }
 const IMPORT_SCHEMAS = {
-  people: { title: 'People', sub: 'Employees, App Roles, locations & vault keys (max 100)', file: 'TaskManagement_People_Template', cols: ['EmpCode', 'EmpName', 'Role', 'AppRole', 'Region', 'State', 'Division', 'Nazim', 'Email', 'Password'], aliases: { empcode: 'EmpCode', code: 'EmpCode', empname: 'EmpName', name: 'EmpName', role: 'Role', approle: 'AppRole', region: 'Region', state: 'State', division: 'Division', nazim: 'Nazim', email: 'Email', password: 'Password' }, sample: m => [{ EmpCode: 'EMP101', EmpName: 'Example Supervisor', Role: (m.roles[1] || m.roles[0] || 'Manager'), AppRole: 'State Admin', Region: (m.regions[0] || 'North'), State: 'Delhi', Division: 'Central', Nazim: '', Email: 'emp101@example.com', Password: 'ChangeMe@123' }] },
+  people: { title: 'People', sub: 'Employees, roles, Nazims & locations (max 100)', file: 'TaskManagement_People_Template', cols: ['EmpCode', 'EmpName', 'Role', 'IsNazim', 'ViewAreaTasks', 'Region', 'State', 'Division', 'Nazim', 'Email', 'Password'], aliases: { empcode: 'EmpCode', code: 'EmpCode', empname: 'EmpName', name: 'EmpName', role: 'Role', isnazim: 'IsNazim', nazimrole: 'IsNazim', viewareatasks: 'ViewAreaTasks', areaview: 'ViewAreaTasks', areatasks: 'ViewAreaTasks', approle: 'AppRole', region: 'Region', state: 'State', division: 'Division', nazim: 'Nazim', email: 'Email', password: 'Password' }, sample: m => [{ EmpCode: '10001', EmpName: 'Example Nazim', Role: (m.roles[1] || m.roles[0] || 'Region Finance'), IsNazim: 'Y', ViewAreaTasks: 'N', Region: (m.regions[0] || 'West'), State: 'Maharashtra', Division: 'Finance Division', Nazim: '', Email: '10001@example.com', Password: 'ChangeMe@123' }] },
   locations: { title: 'Locations', sub: 'Regions, States & Divisions (max 300)', file: 'TaskManagement_Locations_Template', cols: ['Region', 'State', 'Division', 'Active'], aliases: { region: 'Region', state: 'State', division: 'Division', active: 'Active' }, sample: () => [{ Region: 'Delhi', State: 'Delhi', Division: 'Central Delhi', Active: 'Y' }] },
   roles: { title: 'Roles', sub: 'Custom roles & hierarchy (max 200)', file: 'TaskManagement_Roles_Template', cols: ['Role', 'ParentRole', 'IsHeadOffice', 'IsAdmin', 'Active'], aliases: { role: 'Role', parentrole: 'ParentRole', parent: 'ParentRole', isheadoffice: 'IsHeadOffice', isadmin: 'IsAdmin', active: 'Active' }, sample: () => [{ Role: 'Regional Manager', ParentRole: 'Admin', IsHeadOffice: 'N', IsAdmin: 'N', Active: 'Y' }] },
   templates: { title: 'Templates', sub: 'Reusable task templates (max 200)', file: 'TaskManagement_Templates_Template', cols: ['Title', 'Description', 'AllDesignations', 'Roles', 'Active'], aliases: { title: 'Title', description: 'Description', alldesignations: 'AllDesignations', roles: 'Roles', active: 'Active' }, sample: m => [{ Title: 'Monthly salary register', Description: 'Prepare payroll sheet.', AllDesignations: 'N', Roles: (m.roles[0] || 'Staff'), Active: 'Y' }] },
-  tasks: { title: 'Tasks', sub: 'Bulk tasks with E2E encryption (max 200)', file: 'TaskManagement_Tasks_Template', cols: ['Title', 'Description', 'AssignedTo', 'DueDate', 'Priority', 'Status'], aliases: { title: 'Title', tasktitle: 'Title', task: 'Title', description: 'Description', desc: 'Description', instructions: 'Description', notes: 'Description', assignedto: 'AssignedTo', empcode: 'AssignedTo', assignee: 'AssignedTo', employee: 'AssignedTo', duedate: 'DueDate', due: 'DueDate', priority: 'Priority', status: 'Status' }, sample: m => [{ Title: 'Prepare weekly status report', Description: 'Compile key updates and pending items.', AssignedTo: (m.activeCodes && m.activeCodes.find(c => c !== m.meCode)) || 'EMP101', DueDate: toDmy(todayKey()), Priority: 'Normal', Status: 'Pending' }] }
+  tasks: { title: 'Tasks', sub: 'Bulk tasks with E2E encryption (max 200)', file: 'TaskManagement_Tasks_Template', cols: ['Title', 'Description', 'AssignedTo', 'DueDate', 'Priority', 'Status'], aliases: { title: 'Title', tasktitle: 'Title', task: 'Title', description: 'Description', desc: 'Description', instructions: 'Description', notes: 'Description', assignedto: 'AssignedTo', empcode: 'AssignedTo', assignee: 'AssignedTo', employee: 'AssignedTo', duedate: 'DueDate', due: 'DueDate', priority: 'Priority', status: 'Status' }, sample: m => [{ Title: 'Prepare weekly status report', Description: 'Compile key updates and pending items.', AssignedTo: (m.activeCodes && m.activeCodes.find(c => c !== m.meCode)) || '10001', DueDate: toDmy(todayKey()), Priority: 'Normal', Status: 'Pending' }] }
 };
 function parseImportDate(val) {
   if (val instanceof Date && !isNaN(val.getTime())) return keyOf(val);
@@ -2520,8 +2525,11 @@ async function handleImportFile(file) {
         return { row: r, status: 'READY', msg: 'Ready' };
       }
       if (kind === 'people') {
-        r.EmpCode = (r.EmpCode || '').toUpperCase(); r.Nazim = (r.Nazim || '').toUpperCase(); r.AppRole = r.AppRole || 'User';
+        r.EmpCode = (r.EmpCode || '').toUpperCase(); r.Nazim = (r.Nazim || '').toUpperCase();
+        r.IsNazim = String(r.IsNazim || '').trim() ? (/^(y|yes|true|1)$/i.test(String(r.IsNazim)) ? 'Y' : 'N') : '';
+        r.ViewAreaTasks = String(r.ViewAreaTasks || '').trim() ? (/^(y|yes|true|1)$/i.test(String(r.ViewAreaTasks)) ? 'Y' : 'N') : '';
         if (!r.EmpCode) return { row: r, status: 'ERROR', msg: 'EmpCode required.' };
+        if (r.EmpCode !== 'ADMIN' && !/^\d{1,12}$/.test(r.EmpCode)) return { row: r, status: 'ERROR', msg: 'EmpCode must be numbers only (e.g. 10001).' };
         if (existingCodes.has(r.EmpCode)) return { row: r, status: 'SKIP', msg: 'Already exists.' };
         if (seen.has(r.EmpCode)) return { row: r, status: 'ERROR', msg: 'Duplicate EmpCode.' }; seen.add(r.EmpCode);
         if (!r.EmpName || !r.Role || !r.Region || !r.Email || !r.Password || r.Password.length < 6) return { row: r, status: 'ERROR', msg: 'Missing required fields or short password.' };
