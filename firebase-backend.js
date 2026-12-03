@@ -555,7 +555,6 @@
       AuthEmail: loginEmail,
       Role: empData.Role || 'Employee',
       AppRole: TM_APP_ROLES.indexOf(empData.AppRole) >= 0 ? empData.AppRole : 'User',
-      IsNazim: tmYN_(empData.IsNazim),
       Nazim: empData.Nazim || '',
       Region: empData.Region || '',
       State: empData.State || '',
@@ -639,7 +638,6 @@
         Region: String(e.Region || '').trim(),
         Role: String(e.Role || '').trim(),
         AppRole: tmNormAppRole_(e.AppRole),
-        IsNazim: (e.IsNazim !== undefined && e.IsNazim !== '') ? tmYN_(e.IsNazim) : '',
         Email: String(e.Email || '').trim(),
         AuthEmail: String(e.AuthEmail || '').trim(),
         AuthUid: String(e.AuthUid || '').trim(),
@@ -656,11 +654,6 @@
       const m = e.Nazim ? (byCode[e.Nazim] ? e.Nazim : (upperMap[e.Nazim.toUpperCase()] || '')) : '';
       if (e.Active === 'Y' && m && byCode[m] && m !== c) {
         (children[m] = children[m] || []).push(c);
-      }
-    });
-    Object.keys(byCode).forEach(c => {
-      if (!byCode[c].IsNazim) {
-        byCode[c].IsNazim = (children[c] && children[c].length) ? 'Y' : 'N';
       }
     });
     return { byCode, children };
@@ -759,7 +752,6 @@
           Region: e.Region,
           Role: e.Role,
           AppRole: e.AppRole,
-          IsNazim: e.IsNazim,
           Email: e.Email,
           MustChangePassword: e.MustChangePassword,
           Active: e.Active,
@@ -881,7 +873,7 @@
       const e = hierarchy.byCode[c];
       compactEmps[c] = {
         EmpCode: e.EmpCode, EmpName: e.EmpName, Nazim: e.Nazim, Division: e.Division,
-        State: e.State, Region: e.Region, Role: e.Role, AppRole: e.AppRole, IsNazim: e.IsNazim,
+        State: e.State, Region: e.Region, Role: e.Role, AppRole: e.AppRole,
         Email: e.Email, MustChangePassword: e.MustChangePassword, Active: e.Active, SessionVersion: e.SessionVersion
       };
     });
@@ -948,16 +940,22 @@
     return hit || 'User';
   }
 
-  function tmDeriveAreaRole_(rawView, rawAppRole, region, state, division) {
-    const viewStr = rawView === undefined || rawView === null ? '' : String(rawView).trim();
-    if (viewStr !== '') {
-      if (!tmYes_(viewStr)) return 'User';
+  function tmDeriveAreaRole_(rawAreaAccess, rawAppRole, region, state, division) {
+    const primary = rawAreaAccess === undefined || rawAreaAccess === null ? '' : String(rawAreaAccess).trim();
+    const raw = primary !== '' ? primary : String(rawAppRole || '').trim();
+    if (!raw) return 'User';
+    const low = raw.toLowerCase();
+    if (low === 'none' || low === 'no' || low === 'n' || low === 'false' || low === '0' || low === 'user') return 'User';
+    if (low === 'region' || low === 'region admin' || low === 'regionadmin') return 'Region Admin';
+    if (low === 'state' || low === 'state admin' || low === 'stateadmin') return 'State Admin';
+    if (low === 'division' || low === 'division admin' || low === 'divisionadmin') return 'Division Admin';
+    if (tmYes_(raw)) {
       if (division) return 'Division Admin';
       if (state) return 'State Admin';
       if (region) return 'Region Admin';
       return 'User';
     }
-    return tmNormAppRole_(rawAppRole);
+    return raw;
   }
 
   function tmEmpInAreaScope_(viewer, targetEmp) {
@@ -1021,14 +1019,12 @@
     const appRole = tmNormAppRole_(user.AppRole);
     const areaAdmin = !admin && !headOffice && appRole !== 'User';
     const sub = new Set(Object.keys(tmSubtreeFrom_(hier.children, user.EmpCode, false)));
-    const isNazim = tmYN_(user.IsNazim) === 'Y' || sub.size > 0;
     return {
       code: String(user.EmpCode),
       admin,
       headOffice,
       appRole,
       areaAdmin,
-      isNazim,
       region: String(user.Region || ''),
       state: String(user.State || ''),
       division: String(user.Division || ''),
@@ -1148,7 +1144,7 @@
     const activeStates = statesList.filter(s => s.Active);
     const activeDivisions = divisionsList.filter(d => d.Active);
 
-    const appRole = tmNormAppRole_(p.AppRole);
+    const appRole = String(p.AppRole || 'User').trim() || 'User';
     const final = {};
     Object.keys(existingByCode).forEach(c => {
       const e = existingByCode[c];
@@ -1170,7 +1166,7 @@
     else if (!/^[A-Za-z0-9._-]{1,30}$/.test(p.EmpCode)) errs.push('Employee code may only use letters, numbers, dot, dash and underscore.');
     if (!p.EmpName) errs.push('Full name is required.');
     if (!activeRoles.has(p.Role)) errs.push(`Role "${p.Role}" does not exist or is switched off.`);
-    if (p.AppRole && TM_APP_ROLES.indexOf(appRole) < 0) errs.push(`Area access "${p.AppRole}" is invalid.`);
+    if (TM_APP_ROLES.indexOf(appRole) < 0) errs.push(`Area access "${p.AppRole}" is invalid.`);
     if (!activeRegions.has(p.Region)) errs.push(`Region "${p.Region}" does not exist or is switched off.`);
 
     const statesInRegion = activeStates.filter(s => s.Region === p.Region);
@@ -1192,7 +1188,6 @@
     if (!tmIsEmail_(p.Email)) errs.push('Email address is not valid.');
     if (p.Nazim && p.Nazim === p.EmpCode) errs.push('A person cannot be their own manager (Nazim).');
     if (p.Nazim && !final[p.Nazim]) errs.push(`Manager code "${p.Nazim}" was not found.`);
-    else if (p.Nazim && final[p.Nazim].IsNazim && final[p.Nazim].IsNazim !== 'Y') errs.push(`"${final[p.Nazim].EmpName || p.Nazim}" is not marked as a Nazim.`);
 
     const minLen = Number(minPwLen) || 8;
     if (isNew && !p.Password) errs.push('A password is required for a new person.');
@@ -2042,7 +2037,7 @@
       const boss = hier.byCode[me.Nazim] || null;
       const isAdmin = me.Role === 'Admin' || me.Role === 'System Admin' || !!r.IsAdmin;
       const isHeadOffice = !!r.IsHeadOffice || isAdmin;
-      const isNazim = me.IsNazim === 'Y' || (hier.children[me.EmpCode] || []).length > 0;
+      const isNazim = (hier.children[me.EmpCode] || []).length > 0;
       const appRole = tmNormAppRole_(me.AppRole);
       const isAreaAdmin = !isAdmin && !isHeadOffice && appRole !== 'User';
 
@@ -2054,8 +2049,6 @@
           EmpName: me.EmpName,
           Role: me.Role,
           AppRole: appRole,
-          ViewAreaTasks: appRole !== 'User' ? 'Y' : 'N',
-          IsNazim: isNazim ? 'Y' : 'N',
           Region: me.Region,
           State: me.State || '',
           Division: me.Division,
@@ -2180,7 +2173,7 @@
       const byCode = hier.byCode;
       const scope = filters.scope === 'team' ? 'team' : 'mine';
 
-      if (scope === 'team' && !access.admin && !access.headOffice && !access.areaAdmin && !access.isNazim) {
+      if (scope === 'team' && !access.admin && !access.headOffice && !access.areaAdmin && (hier.children[user.EmpCode] || []).length === 0) {
         throw new Error('Team task access is limited to Nazim and Area Admin users.');
       }
 
@@ -2301,7 +2294,7 @@
       const access = await tmAccess_(user);
       const hier = await tmHierarchy_();
       const scope = filters.scope === 'team' ? 'team' : 'mine';
-      if (scope === 'team' && !access.admin && !access.headOffice && !access.areaAdmin && !access.isNazim) {
+      if (scope === 'team' && !access.admin && !access.headOffice && !access.areaAdmin && (hier.children[user.EmpCode] || []).length === 0) {
         throw new Error('Team task access is limited to Nazim and Area Admin users.');
       }
 
@@ -4105,8 +4098,6 @@
       const people = Object.values(hier.byCode).map(e => ({
         EmpCode: e.EmpCode, EmpName: e.EmpName, Nazim: e.Nazim, Division: e.Division,
         State: e.State || '', Region: e.Region, Role: e.Role, AppRole: e.AppRole || 'User',
-        ViewAreaTasks: (e.AppRole && e.AppRole !== 'User') ? 'Y' : 'N',
-        IsNazim: e.IsNazim === 'Y' ? 'Y' : 'N',
         Email: e.Email, Active: e.Active, LastLogin: tmStamp_(e.LastLogin)
       })).sort((a, b) => a.EmpName.localeCompare(b.EmpName));
 
@@ -4147,8 +4138,7 @@
         State: pState,
         Region: pRegion,
         Role: tmClip_(input.Role, 80),
-        AppRole: tmDeriveAreaRole_(input.ViewAreaTasks, input.AppRole, pRegion, pState, pDivision),
-        IsNazim: input.IsNazim === undefined ? (existing ? existing.IsNazim : 'N') : tmYN_(input.IsNazim),
+        AppRole: tmDeriveAreaRole_(input.AreaAccess, input.AppRole, pRegion, pState, pDivision),
         Email: tmClip_(input.Email, 254),
         Password: String(input.Password == null ? '' : input.Password),
         Active: isNew ? 'Y' : (input.Active === undefined ? existing.Active : tmYN_(input.Active))
@@ -4157,15 +4147,11 @@
       const errs = await tmValidatePerson_(p, hier.byCode, cfg.MIN_PASSWORD_LENGTH);
       if (errs.length) throw new Error(errs.join('\n'));
 
-      if (existing && (p.Active === 'N' || p.IsNazim === 'N')) {
+      if (existing && p.Active === 'N' && existing.Active === 'Y') {
+        if (code === user.EmpCode) throw new Error('You cannot switch off your own account.');
         const activeTeam = Object.values(hier.byCode).filter(e => e.Nazim === code && e.Active === 'Y');
-        if (p.Active === 'N' && existing.Active === 'Y') {
-          if (code === user.EmpCode) throw new Error('You cannot switch off your own account.');
-          if (activeTeam.length) {
-            throw new Error(`This person still manages ${activeTeam.length} active employee(s). Reassign them to another Nazim first.`);
-          }
-        } else if (p.IsNazim === 'N' && activeTeam.length) {
-          throw new Error(`This Nazim still manages ${activeTeam.length} active employee(s). Reassign them first before turning off Nazim.`);
+        if (activeTeam.length) {
+          throw new Error(`This person still manages ${activeTeam.length} active employee(s). Reassign them to another Nazim first.`);
         }
       }
 
@@ -4179,7 +4165,6 @@
         Region: p.Region,
         Role: p.Role,
         AppRole: p.AppRole,
-        IsNazim: p.IsNazim,
         Email: p.Email,
         AuthEmail: authEmail,
         Active: p.Active,
@@ -5192,7 +5177,6 @@
         const pRegion = tmClip_(raw.Region, 60);
         const pState = tmClip_(raw.State, 60);
         const pDivision = tmClip_(raw.Division, 80);
-        const rawNazimFlag = raw.IsNazim === undefined || raw.IsNazim === null ? '' : String(raw.IsNazim).trim();
         const p = {
           EmpCode: code,
           EmpName: tmClip_(raw.EmpName, 100),
@@ -5201,18 +5185,12 @@
           State: pState,
           Region: pRegion,
           Role: tmClip_(raw.Role, 80),
-          AppRole: tmDeriveAreaRole_(raw.ViewAreaTasks, raw.AppRole, pRegion, pState, pDivision),
-          IsNazim: rawNazimFlag ? tmYN_(rawNazimFlag) : '',
+          AppRole: tmDeriveAreaRole_(raw.AreaAccess !== undefined ? raw.AreaAccess : raw.ViewAreaTasks, raw.AppRole, pRegion, pState, pDivision),
           Email: email,
           Password: String(raw.Password == null ? '' : raw.Password),
           Active: 'Y'
         };
         candidates.push({ rowNum, p });
-      });
-
-      const referencedNazims = new Set(candidates.map(c => c.p.Nazim).filter(Boolean));
-      candidates.forEach(c => {
-        if (!c.p.IsNazim) c.p.IsNazim = referencedNazims.has(c.p.EmpCode) ? 'Y' : 'N';
       });
 
       // Stage valid candidate stubs so a subordinate can reference a Nazim created in the same file
@@ -5281,7 +5259,6 @@
             Region: p.Region,
             Role: p.Role,
             AppRole: p.AppRole,
-            IsNazim: p.IsNazim,
             Email: p.Email,
             AuthEmail: authEmail,
             AuthUid: authUid,
