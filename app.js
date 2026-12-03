@@ -986,6 +986,7 @@ function taskRowH(t, scope, movedId) {
 }
 function renderMyTasks(movedId) {
   const u = S.boot.user, d = S.data.mine, allTasks = (d && d.tasks) || [];
+  const teamMgr = !!(u && (u.hasTeam || u.isNazim || u.isAdmin));
   const viewMode = S.taskView.mine || 'board';
   const f = S.filters.mine || {};
   const next = nextUpTask(allTasks);
@@ -997,7 +998,7 @@ function renderMyTasks(movedId) {
       <div class="actions">
         ${ackIds.length > 1 ? h`<button type="button" class="btn danger" data-act="ackall" data-busy="Confirming">Confirm ${ackIds.length} pending receipts</button>` : ''}
         <button type="button" class="btn" data-act="refreshmine" data-busy="Refreshing">↻ Refresh</button>
-        ${canAssignTeam() ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${teamMgr ? '' : 'employee-create'}" data-act="openselftask">+ New task</button>`}
+        ${canAssignTeam() ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${teamMgr ? '' : 'employee-create'}" data-act="openselftask">${teamMgr ? '+ Personal task' : '+ New task'}</button>`}
       </div>
     </div>
     <section class="focus-card" aria-label="Next task">
