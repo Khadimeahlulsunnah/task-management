@@ -514,6 +514,9 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
 .tag.red::before{content:"";width:6px;height:6px;background:currentColor;transform:rotate(45deg)}
 .tag.green::before{content:"";width:8px;height:4px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(-45deg)}
 .profile-card,.settings-list{background:var(--bg)}
+.active-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:0 0 12px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.find-filters select{flex:0 1 185px;width:auto;max-width:100%}
+.follow-table .link{max-width:100%;overflow-wrap:anywhere}
 /* Responsive */
 @media(min-width:721px) and (max-width:1100px){
   .app-head,.layout{grid-template-columns:64px minmax(0,1fr)}
@@ -582,9 +585,18 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
   .focus-card{padding:12px 14px;gap:10px;margin-bottom:12px;flex-direction:row;align-items:center}
   .focus-card h2{font-size:16px;margin:2px 0}
   .focus-meta{font-size:13px}
-  .quickadd{padding:8px 10px;gap:6px;margin-bottom:12px}
-  .quickadd input{flex:1 1 140px;padding:7px 10px}
-  .quickadd select{min-width:110px;padding:6px 8px}
+  .quickadd,.heading .employee-create{display:none}
+  .find-filters select{flex:1 1 135px}
+  table.follow-table{display:block;min-width:0}
+  .follow-table colgroup{display:none}
+  .follow-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .follow-table tbody{display:block}
+  .follow-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:12px;border-bottom:1px solid var(--line)}
+  .follow-table tr:last-child{border-bottom:0}
+  .follow-table td{grid-column:1;padding:0;border:0;min-width:0}
+  .follow-table td:nth-child(2),.follow-table td:nth-child(3){font-size:13px}
+  .follow-table td:last-child{grid-column:2;grid-row:1 / span 4;align-self:center}
+  .follow-table td:nth-child(4) .tag{white-space:normal}
   .qa-date{flex:1 1 140px;width:auto}
   .qa-date .date-input input{padding:7px 40px 7px 10px}
   .qa-date .calendar-pop{left:0;right:auto}
