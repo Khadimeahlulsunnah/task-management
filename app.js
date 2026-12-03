@@ -250,7 +250,7 @@ const S = {
   mailTab: 'Summaries', mailData: null, mailManagerSearch: '', mailManagers: [], mailManagerCodes: new Set(), mailManagerLoaded: false,
   adminTab: 'overview', admin: {},
   importType: 'people', importMeta: null, importPreview: null, importResult: null, importFileName: '',
-  pick: {}, quickDue: ''
+  pick: {}, quickDue: '', quickTitle: '', quickSaving: false, findMoreOpen: false
 };
 const AUTH_ERR_CODES = new Set(['AUTH_REQUIRED', 'ACCOUNT_INACTIVE', 'SESSION_EXPIRED']);
 const isAuthError = obj => !!(obj && AUTH_ERR_CODES.has(obj.errCode || obj.code));
@@ -332,7 +332,9 @@ function resetSessionState() {
   Object.keys(S.adminSel).forEach(k => S.adminSel[k].clear());
   S.dashboard = null; S.dashFilters = {}; S.mailData = null;
   S.mailManagers = []; S.mailManagerCodes = new Set(); S.mailManagerLoaded = false;
-  S.admin = {}; S.importPreview = null; S.importResult = null; S.quickDue = '';
+  S.admin = {}; S.importPreview = null; S.importResult = null; S.quickDue = ''; S.quickTitle = ''; S.quickSaving = false;
+  S.findMoreOpen = false; S.filters = { mine: {}, findtasks: {} }; S.followQuery = ''; S.teamBoardQuery = ''; S.teamBoardOwner = '';
+  S.calDay = { mine: '', findtasks: '', dashboard: '' };
 }
 function forceLogout(msg) {
   resetSessionState(); closeDrawer(true); closeCommandPalette();
@@ -370,21 +372,21 @@ function taskMatchesFilter(t, f) {
   if (f.status && t.Status !== f.status) return false;
   if (f.overdue && !t.Overdue) return false;
   if (f.priority && (t.Priority || 'Normal') !== f.priority) return false;
-  if (f.region && t.Region !== f.region) return false;
-  if (f.state && t.State !== f.state) return false;
-  if (f.division && t.Division !== f.division) return false;
-  if (f.employee) {
-    const q = String(f.employee).toLowerCase();
-    if (!String(t.AssignedTo || '').toLowerCase().includes(q) && !String(t.AssignedToName || '').toLowerCase().includes(q)) return false;
+  if (f.region || f.state || f.division) {
+    const person = (!t.Region || !t.State || !t.Division) && S.boot.people?.find(p => p.c === t.AssignedTo);
+    if (f.region && (t.Region || person?.g) !== f.region) return false;
+    if (f.state && (t.State || person?.s) !== f.state) return false;
+    if (f.division && (t.Division || person?.d) !== f.division) return false;
   }
+  if (f.employee && String(t.AssignedTo) !== f.employee) return false;
   if (f.search) {
     const s = String(f.search).toLowerCase();
-    if (![t.Title, t.Description, t.TaskID, t.AssignedToName, t.AssignedByName].join(' ').toLowerCase().includes(s)) return false;
+    if (![t.Title, t.Description, t.TaskID, t.AssignedTo, t.AssignedToName].join(' ').toLowerCase().includes(s)) return false;
   }
   return true;
 }
 function findTask(id) {
-  for (const k of ['mine', 'team']) {
+  for (const k of ['mine', 'team', 'findtasks']) {
     const d = S.data[k]; const hit = d && d.tasks && d.tasks.find(x => x.TaskID === id);
     if (hit) return hit;
   }
@@ -405,7 +407,7 @@ function syncMyNavBadge() {
 function rerenderCurrentTaskView(movedId) {
   syncMyNavBadge();
   if (S.view === 'mine') renderMyTasks(movedId);
-  else if (S.view === 'followups') renderFollowUps();
+  else if (S.view === 'followups') paintFollowUpResults();
   else if (S.view === 'teamboard') renderTeamBoard(movedId);
   else if (S.view === 'findtasks') renderFindResults(movedId);
   else if (S.view === 'workload') paintWorkloadBody();
@@ -414,7 +416,7 @@ function applyStatusLocal(t, status, markReceived) {
   const nextOverdue = status !== 'Completed' && !!t.Due && dayDiff(t.Due) < 0;
   const compStamp = status === 'Completed' ? todayKey() + ' 00:00' : '';
   const recStamp = markReceived ? (t.ReceivedAt || todayKey() + ' 00:00') : t.ReceivedAt;
-  for (const k of ['mine', 'team']) {
+  for (const k of ['mine', 'team', 'findtasks']) {
     const d = S.data[k];
     const hit = d && d.tasks && d.tasks.find(x => x.TaskID === t.TaskID);
     if (hit) {
@@ -431,12 +433,12 @@ function applyStatusLocal(t, status, markReceived) {
 function patchLocalTask(patch, movedId) {
   if (!patch || !patch.TaskID) return;
   const id = patch.TaskID;
-  for (const k of ['mine', 'team']) {
+  for (const k of ['mine', 'team', 'findtasks']) {
     const d = S.data[k]; if (!d || !Array.isArray(d.tasks)) continue;
     const idx = d.tasks.findIndex(x => x.TaskID === id);
     if (idx >= 0) {
       const cur = d.tasks[idx];
-      if ((k === 'mine' && patch.Mine === false) || (k === 'team' && patch.Mine === true)) {
+      if ((k === 'mine' && patch.Mine === false) || (k !== 'mine' && patch.Mine === true)) {
         d.tasks.splice(idx, 1); d.total = Math.max(0, (d.total || 1) - 1);
         adjustCacheCounts(d, cur.Status, !!cur.Overdue, null, false, cur.Priority, null);
       } else {
@@ -446,10 +448,10 @@ function patchLocalTask(patch, movedId) {
         d.tasks[idx] = merged;
       }
       S.fresh[k] = Date.now();
-    } else if (((k === 'mine' && patch.Mine === true) || (k === 'team' && patch.Mine === false)) && patch.Title) {
+    } else if (((k === 'mine' && patch.Mine === true) || (k !== 'mine' && patch.Mine === false)) && patch.Title) {
       const added = Object.assign({}, patch);
       adjustCacheCounts(d, null, false, added.Status, !!added.Overdue, null, added.Priority);
-      const fk = k === 'mine' ? {} : S.filters.findtasks;
+      const fk = k === 'findtasks' ? S.filters.findtasks : null;
       if (taskMatchesFilter(added, fk)) { d.tasks.unshift(added); d.total = (d.total || 0) + 1; }
       S.fresh[k] = Date.now();
     }
@@ -460,16 +462,16 @@ function patchLocalTask(patch, movedId) {
 }
 function insertLocalTasks(list) {
   if (!Array.isArray(list) || !list.length) return false;
-  for (const k of ['mine', 'team']) {
+  for (const k of ['mine', 'team', 'findtasks']) {
     const d = S.data[k]; if (!d || !Array.isArray(d.tasks)) continue;
     const seen = new Set(d.tasks.map(x => x.TaskID));
-    const fk = k === 'mine' ? {} : S.filters.findtasks;
+    const fk = k === 'findtasks' ? S.filters.findtasks : null;
     const toPrepend = [];
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
       if (!t || !t.TaskID || seen.has(t.TaskID)) continue;
       if (k === 'mine' && !t.Mine) continue;
-      if (k === 'team' && t.Mine) continue;
+      if (k !== 'mine' && t.Mine) continue;
       seen.add(t.TaskID);
       adjustCacheCounts(d, null, false, t.Status, !!t.Overdue, null, t.Priority);
       if (taskMatchesFilter(t, fk)) { toPrepend.push(t); d.total = (d.total || 0) + 1; }
@@ -483,7 +485,7 @@ function insertLocalTasks(list) {
 }
 function removeLocalTask(id) {
   if (!id) return;
-  for (const k of ['mine', 'team']) {
+  for (const k of ['mine', 'team', 'findtasks']) {
     const d = S.data[k]; if (!d || !Array.isArray(d.tasks)) continue;
     const idx = d.tasks.findIndex(x => x.TaskID === id);
     if (idx >= 0) {
@@ -501,20 +503,20 @@ function removeLocalTask(id) {
 async function loadList(scope, opt) {
   opt = opt || {};
   const seq = S.seq[scope] = (S.seq[scope] || 0) + 1, d = S.data[scope];
-  // Personal filters apply to the loaded list in paintMyResults.
-  const fObj = scope === 'mine' ? {} : S.filters.findtasks;
-  const f = Object.assign({}, fObj, { scope, offset: opt.append && d ? d.nextOffset : 0 });
+  const session = S.boot;
+  const f = { scope, offset: opt.append && d ? d.nextOffset : 0 };
   if (opt.forceRefresh) f.forceRefresh = true;
   if (!opt.silent && !opt.append && !S.data[scope]) rerenderCurrentTaskView();
   try {
     const r = await api('apiListTasks', S.token, f);
-    if (seq !== S.seq[scope]) return;
+    if (session !== S.boot || seq !== S.seq[scope]) return;
     if (opt.append && d) {
       const seen = new Set(d.tasks.map(x => x.TaskID));
       S.data[scope] = Object.assign({}, r, { tasks: d.tasks.concat((r.tasks || []).filter(x => !seen.has(x.TaskID))) });
     } else {
       S.data[scope] = r;
     }
+    if (scope === 'team' && !opt.append) S.data.findtasks = null;
     S.fresh[scope] = Date.now();
     rerenderCurrentTaskView();
   } catch (e) {
@@ -531,6 +533,8 @@ async function loadOlderCompleted(scope, btn) {
   await busy(btn, async () => {
     try {
       const r = await api('apiListOlderCompleted', S.token, { scope, beforeMs: old.beforeMs || 0, excludeIds: old.excludeIds || [] });
+      if (S.data[scope] !== d) return;
+      if (scope === 'team') S.data.findtasks = null;
       const seen = new Set((d.tasks || []).map(x => x.TaskID));
       const added = (r.tasks || []).filter(x => !seen.has(x.TaskID));
       if (added.length) {
@@ -726,6 +730,7 @@ function showView(v) {
   if (v === 'assign') { showView('mine'); if (teamMgr) openAssignDrawer(); return; }
   if (['followups', 'teamboard'].includes(v) && !teamMgr) v = 'mine';
   if (['findtasks', 'dashboard', 'workload', 'mail', 'admin'].includes(v) && !u.isAdmin) v = 'mine';
+  if (v !== 'findtasks' && S.data.findtasks?.loading) S.data.findtasks = null;
   S.view = v;
   const inMore = u.isAdmin && ['teamboard', 'findtasks', 'workload', 'mail', 'admin', 'profile'].includes(v);
   $$('.nav-item').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -947,11 +952,12 @@ function monthCalendarH(items, calKey) {
       ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => h`<span class="weekday">${w}</span>`)}
       ${cells}
     </div>
-    ${selDay ? h`<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+    ${selDay && calKey !== 'findtasks' ? h`<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
       <div class="row"><h3>${fmtFullDate(selDay)} (${visibleDayItems.length})</h3><button type="button" class="btn sm" data-act="calday" data-calk="${calKey}" data-day="">Show all</button></div>
       ${visibleDayItems.length ? visibleDayItems.map(t => taskRowH(t, calKey)) : h`<p class="sub">No tasks due on this date.</p>`}
     </div>` : ''}
-    ${noDue.length ? h`<details style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><summary style="cursor:pointer;font-weight:600">No deadline (${noDue.length} open)</summary><div style="margin-top:10px">${noDue.slice(0, 20).map(t => taskRowH(t, calKey))}</div></details>` : ''}
+    ${noDue.length && calKey === 'findtasks' ? h`<button type="button" class="btn sm" data-act="calday" data-calk="findtasks" data-day="undated" aria-pressed="${selDay === 'undated'}">No deadline (${noDue.length} open)</button>` : ''}
+    ${noDue.length && calKey !== 'findtasks' ? h`<details style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><summary style="cursor:pointer;font-weight:600">No deadline (${noDue.length} open)</summary><div style="margin-top:10px">${noDue.slice(0, 20).map(t => taskRowH(t, calKey))}</div></details>` : ''}
   </div>`;
 }
 function taskRowH(t, scope, movedId) {
@@ -987,21 +993,21 @@ function renderMyTasks(movedId) {
       <div class="actions">
         ${ackIds.length > 1 ? h`<button type="button" class="btn danger" data-act="ackall" data-busy="Confirming">Confirm ${ackIds.length} pending receipts</button>` : ''}
         <button type="button" class="btn" data-act="refreshmine" data-busy="Refreshing">↻ Refresh</button>
-        ${u.hasTeam ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary" data-act="openselftask">+ New task</button>`}
+        ${u.hasTeam ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${u.hasTeam || u.isNazim || u.isAdmin ? '' : 'employee-create'}" data-act="openselftask">+ New task</button>`}
       </div>
     </div>
     <section class="focus-card" aria-label="Next task">
       <div>
         <span class="eyebrow">${next ? 'UP NEXT' : 'TODAY'}</span>
-        <h2 class="${next ? '' : 'green'}">${next ? safeTaskTitle(next) : 'You’re caught up for today'}</h2>
-        <p class="focus-meta">${next ? h`<span class="${dueTone(next)}">${dueText(next)}</span> · <span class="${ackUrgent(next) ? 'red' : ''}">${next.NeedsAck ? 'Receipt pending' : next.Status}</span> · ${taskOrigin(next)}` : 'All your loaded tasks are complete.'}</p>
+        <h2 class="${next || !d || d.hasMore ? '' : 'green'}">${next ? safeTaskTitle(next) : !d ? 'Loading your tasks…' : d.hasMore ? 'More tasks are available' : 'You’re caught up for today'}</h2>
+        <p class="focus-meta">${next ? h`<span class="${dueTone(next)}">${dueText(next)}</span> · <span class="${ackUrgent(next) ? 'red' : ''}">${next.NeedsAck ? 'Receipt pending' : next.Status}</span> · ${taskOrigin(next)}` : !d ? '' : d.hasMore ? 'Load more tasks to see what’s next.' : 'No open tasks.'}</p>
       </div>
       ${next ? h`<button type="button" class="btn" data-act="open" data-id="${next.TaskID}">Open task →</button>` : ''}
     </section>
     <form class="quickadd" data-form="quickadd">
-      <input id="qa-t" type="text" placeholder="Quick capture a personal task…" maxlength="200" required aria-label="Quick capture a personal task">
+      <input id="qa-t" type="text" value="${S.quickTitle}" placeholder="Quick capture a personal task…" maxlength="200" required aria-label="Quick capture a personal task">
       ${dateFieldH('qa-due', 'Due date', S.quickDue || todayKey(), { compact: true })}
-      <button type="submit" class="btn" data-busy="Adding">+ Quick add</button>
+      <button type="submit" class="btn" data-busy="Adding" ${S.quickSaving ? 'disabled' : ''}>+ Quick add</button>
     </form>
     <div class="row">
       <div class="seg" role="group" aria-label="Layout">
@@ -1029,6 +1035,7 @@ function paintMyResults(movedId) {
     }
     return true;
   });
+  const filtering = !!(f.status || f.overdue || f.search);
   mount(box, h`${viewMode === 'list' ? h`<div class="chips">
       <button type="button" class="chip" data-act="minechip" data-k="all" aria-pressed="${!f.status && !f.overdue}">All (${c.All || allTasks.length})</button>
       <button type="button" class="chip" data-act="minechip" data-k="Pending" aria-pressed="${f.status === 'Pending'}">Pending (${c.Pending || 0})</button>
@@ -1036,8 +1043,9 @@ function paintMyResults(movedId) {
       <button type="button" class="chip" data-act="minechip" data-k="Completed" aria-pressed="${f.status === 'Completed'}">Completed (${c.Completed || 0})</button>
       <button type="button" class="chip" data-act="minechip" data-k="Overdue" aria-pressed="${!!f.overdue}">Overdue (${c.Overdue || 0})</button>
     </div>` : ''}
+    ${filtering ? h`<div class="active-filters"><span>${[f.status, f.overdue && 'Overdue', f.search && 'Search “' + f.search + '”'].filter(Boolean).join(' · ')}</span><button type="button" class="link" data-act="clearminefilters">Clear filters</button></div>` : ''}
     ${!d ? h`<div class="sk" style="height:200px"></div>` : viewMode === 'calendar' ? monthCalendarH(visible, 'mine')
-      : !visible.length ? (f.status || f.overdue || f.search ? emptyStateH('findtasks', 'No matching tasks', 'clearminefilters', 'Clear filters') : emptyStateH('mine', 'No tasks loaded', 'openselftask', 'Create a task'))
+      : !visible.length ? (f.status || f.overdue || f.search ? h`<p class="sub">No loaded tasks match these filters.</p>` : h`<p class="sub">No tasks loaded.</p>`)
       : viewMode === 'board' ? kanbanBoardH(visible, 'mine', movedId) : h`<div>${visible.map(t => taskRowH(t, 'mine', movedId))}</div>`}
     ${d ? h`<div class="actions" style="margin-top:16px">
       ${d.hasMore ? h`<button type="button" class="btn" data-act="loadmoremine" data-busy="Loading">Load more tasks</button>` : ''}
@@ -1210,6 +1218,27 @@ function followReasons(t) {
   return r;
 }
 function renderFollowUps() {
+  mount($('#view'), h`<div class="heading">
+      <div><div class="overline">Supervisor</div><h1>Follow-ups</h1></div>
+      <div class="actions">
+        <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
+        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
+      </div>
+    </div>
+    <div class="row">
+      <p id="follow-status" class="sub" role="status"></p>
+      <div class="actions">
+        <input type="search" id="follow-q" style="width:220px" placeholder="Filter by task or person…" value="${S.followQuery || ''}" aria-label="Filter follow-ups">
+        <div class="seg" role="group" aria-label="Organize follow-ups">
+          <button type="button" data-act="followsort" data-v="reason" aria-pressed="${S.followSort === 'reason'}">By reason</button>
+          <button type="button" data-act="followsort" data-v="date" aria-pressed="${S.followSort === 'date'}">By due date</button>
+        </div>
+      </div>
+    </div>
+    <div id="follow-results"></div>`);
+  paintFollowUpResults();
+}
+function paintFollowUpResults() {
   const d = S.data.team, all = (d && d.tasks) || [];
   const q = (S.followQuery || '').trim().toLowerCase();
   const entries = all.map(t => ({ t, reasons: followReasons(t) })).filter(x => x.reasons.length && (!q || [safeTaskTitle(x.t), x.t.AssignedToName, x.t.TaskID].join(' ').toLowerCase().includes(q)));
@@ -1217,7 +1246,7 @@ function renderFollowUps() {
 
   const groupTable = (label, list) => h`<section style="margin-bottom:24px">
     <h2 style="margin-bottom:10px">${label} <small class="num">${list.length}</small></h2>
-    <div class="tablewrap"><table class="fixed-cols">
+    <div class="tablewrap"><table class="fixed-cols follow-table">
       <colgroup><col style="width:36%"><col style="width:20%"><col style="width:14%"><col style="width:18%"><col style="width:12%"></colgroup>
       <thead><tr><th scope="col">Task</th><th scope="col">Assigned to</th><th scope="col">Due date</th><th scope="col">Reason</th><th scope="col">Action</th></tr></thead>
       <tbody>${list.map(({ t, reasons }) => h`<tr>
@@ -1232,28 +1261,15 @@ function renderFollowUps() {
 
   let bodyHtml = '';
   if (!d) bodyHtml = h`<div class="sk" style="height:200px"></div>`;
+  else if (!entries.length && q) bodyHtml = emptyStateH('findtasks', d.hasMore ? 'No matching follow-ups in the loaded tasks' : 'No follow-ups match your search', 'clearfollowsearch', 'Clear search');
+  else if (!entries.length && d.hasMore) bodyHtml = h`<p class="sub">No follow-ups in the loaded tasks.</p>`;
   else if (!entries.length) bodyHtml = h`<div class="box"><p class="green" style="font-weight:600">You’re caught up — no team tasks currently need follow-up.</p></div>`;
   else if (S.followSort === 'date') bodyHtml = groupTable('Earliest due first', entries);
   else bodyHtml = h`${['Overdue', 'Due today', 'Receipt pending'].map(key => { const grp = entries.filter(x => x.reasons[0] === key); return grp.length ? groupTable(key, grp) : ''; })}`;
 
-  mount($('#view'), h`<div class="heading">
-      <div><div class="overline">Supervisor</div><h1>Follow-ups</h1></div>
-      <div class="actions">
-        <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
-      </div>
-    </div>
-    <div class="row">
-      <p class="${entries.length ? 'sub' : 'green'}" role="status">${d ? (entries.length ? `${entries.length} task${entries.length === 1 ? '' : 's'} need attention` : 'All clear.') : 'Loading team follow-ups…'}</p>
-      <div class="actions">
-        <input type="search" id="follow-q" style="width:220px" placeholder="Filter by task or person…" value="${S.followQuery || ''}" aria-label="Filter follow-ups">
-        <div class="seg" role="group" aria-label="Organize follow-ups">
-          <button type="button" data-act="followsort" data-v="reason" aria-pressed="${S.followSort === 'reason'}">By reason</button>
-          <button type="button" data-act="followsort" data-v="date" aria-pressed="${S.followSort === 'date'}">By due date</button>
-        </div>
-      </div>
-    </div>
-    ${bodyHtml}`);
+  const status = $('#follow-status');
+  if (status) status.textContent = !d ? 'Loading team follow-ups…' : entries.length ? entries.length + (entries.length === 1 ? ' task needs' : ' tasks need') + ' attention' + (d.hasMore ? ' in the loaded tasks' : '') : '';
+  mount($('#follow-results'), h`${bodyHtml}${d && d.hasMore ? h`<button type="button" class="btn" data-act="loadmoreteam" data-busy="Loading">Load more team tasks</button>` : ''}`);
 }
 async function openRemindDrawer(id) {
   const t = findTask(id); if (!t) return;
@@ -1313,6 +1329,7 @@ function teamDivisionOptions(region, state) {
 function renderFindTasks() {
   const L = (S.boot && S.boot.lists) || {}, f = S.filters.findtasks || {}, u = S.boot.user;
   const vm = S.taskView.findtasks || 'list';
+  const advancedCount = ['priority', 'region', 'state', 'division'].filter(k => f[k]).length;
   const people = (S.boot.people || []).filter(p => p.c !== u.EmpCode);
   const stOpts = teamStateOptions(f.region || ''), dvOpts = teamDivisionOptions(f.region || '', f.state || '');
   mount($('#view'), h`<div class="heading">
@@ -1325,10 +1342,13 @@ function renderFindTasks() {
     <div class="seg" role="group" aria-label="Layout" style="margin-bottom:14px">
       ${[['list', 'List'], ['calendar', 'Calendar']].map(([k, lbl]) => h`<button type="button" data-act="findview" data-v="${k}" aria-pressed="${vm === k}">${lbl}</button>`)}
     </div>
-    <div class="tools">
+    <div class="tools find-filters">
       <input type="search" id="ft-search" placeholder="Search by task, person or ID…" value="${f.search || ''}" aria-label="Search tasks">
       <select id="ft-emp" data-ch="ftfilter" data-k="employee" aria-label="Filter by person"><option value="">All people</option>${people.map(p => h`<option value="${p.c}" ${f.employee === p.c ? 'selected' : ''}>${p.n} (${p.c})</option>`)}</select>
       <select id="ft-status" data-ch="ftfilter" data-k="status" aria-label="Filter by status"><option value="">All stages</option>${['Pending', 'In Progress', 'Completed'].map(s => h`<option value="${s}" ${f.status === s ? 'selected' : ''}>${s}</option>`)}</select>
+      <button type="button" class="btn" data-act="morefindfilters" aria-controls="ft-more" aria-expanded="${!!S.findMoreOpen}">More filters${advancedCount ? ' (' + advancedCount + ')' : ''}</button>
+    </div>
+    <div class="tools find-filters" id="ft-more" ${S.findMoreOpen ? '' : 'hidden'}>
       <select id="ft-prio" data-ch="ftfilter" data-k="priority" aria-label="Filter by priority"><option value="">All priorities</option>${['Urgent', 'High', 'Normal', 'Low'].map(p => h`<option value="${p}" ${f.priority === p ? 'selected' : ''}>${p}</option>`)}</select>
       ${(u.isAdmin || u.isHeadOffice) && (L.regions || []).length ? h`<select id="ft-reg" data-ch="ftfilter" data-k="region" aria-label="Region"><option value="">All regions</option>${L.regions.map(r => h`<option value="${r}" ${f.region === r ? 'selected' : ''}>${r}</option>`)}</select>` : ''}
       ${stOpts.length ? h`<select id="ft-state" data-ch="ftfilter" data-k="state" aria-label="State"><option value="">All states</option>${stOpts.map(s => h`<option value="${s}" ${f.state === s ? 'selected' : ''}>${s}</option>`)}</select>` : ''}
@@ -1337,27 +1357,72 @@ function renderFindTasks() {
     <div id="ft-results"></div>`);
   renderFindResults();
 }
+// The normal team list stays unfiltered. Only a search across unloaded pages
+// needs its own paginated result from the existing authorized task API.
+function needsFindPage() {
+  return !!S.data.team?.hasMore && Object.values(S.filters.findtasks).some(Boolean);
+}
+async function readFindPage(entry, append) {
+  if (S.data.findtasks !== entry || !needsFindPage()) return;
+  entry.loading = true;
+  entry.error = '';
+  try {
+    const page = await api('apiListTasks', S.token, { ...S.filters.findtasks, scope: 'team', offset: append ? entry.nextOffset : 0 });
+    if (S.data.findtasks !== entry) return;
+    const seen = new Set(append ? entry.tasks.map(t => t.TaskID) : []);
+    const tasks = (append ? entry.tasks : []).concat(page.tasks.filter(t => !seen.has(t.TaskID)));
+    Object.assign(entry, page, { tasks });
+  } catch (e) {
+    if (!e.auth && S.data.findtasks === entry) entry.error = e.message;
+  } finally {
+    entry.loading = false;
+    if (S.data.findtasks === entry && S.view === 'findtasks') renderFindResults();
+  }
+}
+const queueFindPage = debounce(entry => readFindPage(entry, false), 250);
+function resetFindResults() {
+  S.data.findtasks = null;
+  S.selected.findtasks.clear();
+}
 function renderFindResults(movedId) {
   const box = $('#ft-results'); if (!box) return;
-  const d = S.data.team, vm = S.taskView.findtasks || 'list';
+  const vm = S.taskView.findtasks || 'list';
+  const useSearchPage = needsFindPage();
+  if (useSearchPage && !S.data.findtasks) {
+    const entry = S.data.findtasks = { tasks: [], loading: true };
+    queueFindPage(entry);
+  }
+  const d = useSearchPage ? S.data.findtasks : S.data.team;
+  const filtered = Object.values(S.filters.findtasks).some(Boolean);
+  const clear = filtered ? h`<button type="button" class="link" data-act="clearfindfilters">Clear filters</button>` : '';
+  if (d?.error) {
+    mount(box, h`<div class="notice bad" role="alert">${d.error}</div><div class="actions"><button type="button" class="btn" data-act="retryfind">Retry search</button>${clear}</div>`);
+    return;
+  }
+  if (d?.loading && !d.tasks.length) { mount(box, h`<p class="sub" role="status">Searching team tasks…</p>${clear}`); return; }
   if (!d) { mount(box, h`<div class="sk" style="height:200px"></div>`); return; }
-  const items = d.tasks || [];
+  const items = (d.tasks || []).filter(t => taskMatchesFilter(t, S.filters.findtasks));
   const calDay = vm === 'calendar' ? S.calDay.findtasks : '';
-  const visible = calDay ? items.filter(t => t.Due === calDay) : items;
+  const undated = calDay === 'undated';
+  const visible = undated ? items.filter(t => !t.Due && t.Status !== 'Completed') : calDay ? items.filter(t => t.Due === calDay) : items;
+  const title = undated ? 'Open tasks without a deadline' : calDay ? fmtFullDate(calDay) : 'Matching tasks';
+  const count = !d.hasMore ? visible.length : calDay ? visible.length + ' loaded' : visible.length + ' of ' + d.total;
   const selCnt = S.selected.findtasks.size;
   mount(box, h`${vm === 'calendar' ? monthCalendarH(items, 'findtasks') : ''}
     <div class="row">
-      <h2>${calDay ? fmtFullDate(calDay) : 'Matching tasks'} <small class="num">${d.total || visible.length}</small></h2>
+      <h2>${title} <small class="num">${count}</small></h2>
       <div class="actions">
-        <button type="button" class="btn sm" data-act="ftselvisible">Select visible</button>
+        ${clear}
+        ${calDay ? h`<button type="button" class="btn sm" data-act="clearfindday">Show all dates</button>` : ''}
+        ${visible.length ? h`<button type="button" class="btn sm" data-act="ftselvisible">Select visible</button>` : ''}
         ${selCnt ? h`<button type="button" class="btn sm primary" data-act="ftbulk">Bulk actions · ${selCnt}</button><button type="button" class="btn sm" data-act="ftclear">Clear</button>` : ''}
       </div>
     </div>
-    ${visible.length ? h`<div>${visible.map(t => taskRowH(t, 'findtasks', movedId))}</div>` : calDay ? emptyStateH('findtasks', 'No tasks due on this date', 'clearfindday', 'Show all dates')
-      : Object.values(S.filters.findtasks).some(Boolean) ? emptyStateH('findtasks', 'No tasks match your filters', 'clearfindfilters', 'Clear filters')
+    ${visible.length ? h`<div>${visible.map(t => taskRowH(t, 'findtasks', movedId))}</div>` : calDay ? h`<p class="sub">${undated ? 'No loaded open tasks without a deadline.' : 'No loaded tasks are due on this date.'}</p>`
+      : Object.values(S.filters.findtasks).some(Boolean) ? h`<p class="sub">No tasks match your filters.</p>`
       : emptyStateH('teamboard', 'No team tasks loaded', 'openassign', 'Assign a task')}
     <div class="actions" style="margin-top:14px">
-      ${d.hasMore ? h`<button type="button" class="btn" data-act="loadmoreteam" data-busy="Loading">Load more tasks</button>` : ''}
+      ${d.hasMore ? h`<button type="button" class="btn" data-act="loadmorefind" ${d.loading ? 'disabled' : ''} data-busy="Loading">Load more tasks</button>` : ''}
       ${!S.older.team.exhausted ? h`<button type="button" class="btn" data-act="loadolderteam" data-busy="Loading">Load older completed (&gt;30d)</button>` : ''}
     </div>`);
 }
@@ -1629,6 +1694,7 @@ function renderDashboard() {
       <div class="actions no-print">
         <button type="button" class="btn" data-act="dashtogglefilters">${S.dashFilterOpen ? 'Hide filters ▴' : 'Filters ▾'}${activeCount ? h` (${activeCount})` : ''}</button>
         ${activeCount ? h`<button type="button" class="btn danger" data-act="dashreset">Clear</button>` : ''}
+        <button type="button" class="btn" data-act="tab" data-v="followups">Open follow-ups</button>
         <button type="button" class="btn" data-act="printdash">Print</button>
         <button type="button" class="btn primary" data-act="refreshdash" data-busy="Refreshing">↻ Refresh</button>
       </div>
@@ -1730,9 +1796,6 @@ function paintDashboard() {
   const weekly = (d.weekly || []).slice(-4);
   const dueTrend = computeDeadlineTrend();
   const drill = d.drilldown || { total: 0, tasks: [], hasMore: false };
-  const alerts = (d.topOverdue || []).slice(0, 5);
-  const unconfirmed = (d.awaitingConfirmList || []).slice(0, 5);
-
   const kpi = (st, label, val, sub, cls) => h`<button type="button" class="metric clickable" data-act="dashkpi" data-status="${st}" aria-pressed="${activeSt === st}">
     <span>${label}</span>
     <strong class="num ${cls || ''}">${val}</strong>
@@ -1747,35 +1810,22 @@ function paintDashboard() {
       ${kpi('Overdue', 'Overdue', late, late ? 'Needs follow-up' : 'Nothing overdue', late ? 'red' : '')}
     </div>
     <div class="twocol">
-      ${breakdownCardH('Task status mix', [['Pending', pend, 'neutral'], ['In Progress', prog, 'neutral'], ['Completed', done, 'green']])}
       <section class="box m-0"><h2>When work is due</h2>${barChartH(duePairs)}</section>
-    </div>
-    <div class="twocol">
       <section class="box m-0">
         <div class="row"><h2>Open workload</h2><select id="dash-grp" aria-label="Group workload by">${['Person', 'Area', 'Role'].map(g => h`<option value="${g}" ${S.dashGroup === g ? 'selected' : ''}>${g}</option>`)}</select></div>
         ${barChartH(grpMap[S.dashGroup] || [])}
       </section>
-      <section class="box m-0">
-        <div class="row"><h2>Recent weekly activity</h2><span class="tag">${(sm.netDeltaThisWeek || 0) <= 0 ? 'Clearing backlog' : '+' + sm.netDeltaThisWeek + ' this week'}</span></div>
+    </div>
+    <section class="box">
+        <div class="row"><h2>Recent weekly activity</h2><span class="tag">${sm.netDeltaThisWeek < 0 ? 'Clearing backlog' : sm.netDeltaThisWeek > 0 ? '+' + sm.netDeltaThisWeek + ' this week' : 'No net change'}</span></div>
         <div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Week</th><th>Created</th><th>Completed</th></tr></thead><tbody>${weekly.map(w => h`<tr><td>${w.label}</td><td class="num">${w.created}</td><td class="num green">${w.completed}</td></tr>`)}</tbody></table></div>
       </section>
-    </div>
-    <div class="twocol">
-      <section class="box m-0">
-        <h2>Overdue work</h2>
-        ${alerts.length ? h`<div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Task</th><th>Person</th><th>Late</th></tr></thead><tbody>${alerts.map(t => h`<tr><td><button type="button" class="link" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button></td><td>${t.AssignedToName}</td><td class="red num">${t.DaysLate}d</td></tr>`)}</tbody></table></div>` : h`<p class="green" style="margin-top:10px">No overdue tasks in this view.</p>`}
-      </section>
-      <section class="box m-0">
-        <h2>Receipt pending</h2>
-        ${unconfirmed.length ? h`<div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Task</th><th>Person</th><th>Due</th></tr></thead><tbody>${unconfirmed.map(t => h`<tr><td><button type="button" class="link" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button></td><td>${t.AssignedToName}</td><td>${fmtDate(t.Due)}</td></tr>`)}</tbody></table></div>` : h`<p class="green" style="margin-top:10px">All assigned tasks have been confirmed.</p>`}
-      </section>
-    </div>
     ${dueTrend.some(w => w.total > 0) ? h`<section class="box">
       <h2>Deadline trend by due week</h2>
       <div class="tablewrap" style="margin:10px 0 0"><table><thead><tr><th>Due week</th><th>Tasks due</th><th>Finished on time</th><th>Finished late</th><th>Still open</th></tr></thead><tbody>${dueTrend.map(w => h`<tr><td>${w.label}</td><td class="num">${w.total}</td><td class="num green">${w.onTime}</td><td class="num ${w.lateDone ? 'red' : ''}">${w.lateDone}</td><td class="num">${w.open}</td></tr>`)}</tbody></table></div>
     </section>` : ''}
-    <section class="box">
-      <div class="row"><h2>Filtered tasks (${drill.total}) ${activeSt ? h`<span class="tag">${activeSt}</span>` : ''}</h2>${activeSt ? h`<button type="button" class="btn sm" data-act="dashkpi" data-status="">Show all</button>` : ''}</div>
+    <details class="box" ${activeSt ? 'open' : ''}>
+      <summary>Filtered tasks (${drill.total}) ${activeSt ? h`<span class="tag">${activeSt}</span>` : ''}</summary>
       ${drill.tasks.length ? h`<div class="tablewrap" style="margin:8px 0 0"><table><thead><tr><th>Task</th><th>Assigned to</th><th>Stage</th><th>Due</th><th>Priority</th></tr></thead><tbody>${drill.tasks.map(t => h`<tr>
         <td><button type="button" class="link" data-act="open" data-id="${t.TaskID}">${safeTaskTitle(t)}</button></td>
         <td>${t.AssignedToName}</td>
@@ -1783,7 +1833,7 @@ function paintDashboard() {
         <td class="${t.Overdue ? 'red' : ''}">${fmtDate(t.Due)}</td>
         <td>${priBadge(t.Priority)}</td>
       </tr>`)}</tbody></table></div>` : h`<p class="sub">No tasks match the current selection.</p>`}
-    </section>`);
+    </details>`);
 }
 
 /* ================= Employee Workload View (from New Ui, 0 extra reads) ================= */
@@ -2624,7 +2674,11 @@ function paintCommandList(query) {
     list.push({ label: 'Administration', sub: 'People, roles, locations, import & backup', run: () => showView('admin') });
   }
   list.push({ label: 'Profile & settings', sub: 'Theme, density, password & sessions', run: () => showView('profile') });
-  ((S.data.mine && S.data.mine.tasks) || []).concat((S.data.team && S.data.team.tasks) || []).forEach(t => {
+  const loaded = new Map();
+  for (const scope of ['mine', 'team', 'findtasks']) {
+    for (const t of S.data[scope]?.tasks || []) loaded.set(t.TaskID, t);
+  }
+  loaded.forEach(t => {
     list.push({ label: safeTaskTitle(t), sub: `${t.TaskID} · ${t.AssignedToName} · ${t.Status}`, run: () => openTask(t.TaskID) });
   });
   CMD_ITEMS = list.filter(x => !q || (x.label + ' ' + x.sub).toLowerCase().includes(q)).slice(0, 12);
@@ -2702,28 +2756,32 @@ const ACT = {
     setStatus(t, t.Status === 'Completed' ? 'In Progress' : 'Completed');
   },
   mineview: el => { S.taskView.mine = el.dataset.v; store.set('tm.v.mine', el.dataset.v); renderMyTasks(); },
-  minechip: el => { const k = el.dataset.k; S.filters.mine = k === 'all' ? {} : k === 'Overdue' ? { overdue: true } : { status: k }; renderMyTasks(); },
+  minechip: el => { const k = el.dataset.k; delete S.filters.mine.status; delete S.filters.mine.overdue; if (k === 'Overdue') S.filters.mine.overdue = true; else if (k !== 'all') S.filters.mine.status = k; paintMyResults(); },
   clearminefilters: () => { S.filters.mine = {}; renderMyTasks(); $('#mine-search')?.focus(); },
   clearboardfilters: () => { S.teamBoardOwner = ''; S.teamBoardQuery = ''; renderTeamBoard(); $('#tb-q')?.focus(); },
-  clearfindday: () => { S.calDay.findtasks = ''; renderFindResults(); },
-  clearfindfilters: () => { S.filters.findtasks = {}; renderFindTasks(); $('#ft-search')?.focus(); return loadList('team', { silent: true }); },
+  clearfindday: () => { S.calDay.findtasks = ''; S.selected.findtasks.clear(); renderFindResults(); },
+  morefindfilters: el => { S.findMoreOpen = !S.findMoreOpen; $('#ft-more').hidden = !S.findMoreOpen; el.setAttribute('aria-expanded', String(S.findMoreOpen)); },
+  retryfind: () => { const d = S.data.findtasks; if (d && !d.loading) return readFindPage(d, !!d.nextOffset); },
+  clearfindfilters: () => { S.filters.findtasks = {}; resetFindResults(); renderFindTasks(); $('#ft-search')?.focus(); },
   refreshmine: el => busy(el, () => loadList('mine', { silent: true, forceRefresh: true })),
   refreshteam: el => busy(el, () => ensureTeamFresh(true).then(() => rerenderCurrentTaskView())),
   loadmoremine: el => busy(el, () => loadList('mine', { append: true })),
   loadoldermine: el => loadOlderCompleted('mine', el),
+  loadmorefind: el => busy(el, () => needsFindPage() ? readFindPage(S.data.findtasks, true) : loadList('team', { append: true })),
   loadmoreteam: el => busy(el, () => loadList('team', { append: true })),
   loadolderteam: el => loadOlderCompleted('team', el),
   calnav: el => {
     const ck = el.dataset.calk, dir = Number(el.dataset.dir);
     if (dir === 0) { S.calMonth[ck] = todayKey().slice(0, 7); S.calDay[ck] = todayKey(); }
     else { const base = toDate((S.calMonth[ck] || todayKey().slice(0, 7)) + '-01') || new Date(); base.setMonth(base.getMonth() + dir); S.calMonth[ck] = keyOf(base).slice(0, 7); S.calDay[ck] = ''; }
-    if (ck === 'dashboard') paintDashboard(); else if (ck === 'findtasks') renderFindResults(); else renderMyTasks();
+    if (ck === 'dashboard') paintDashboard(); else if (ck === 'findtasks') { S.selected.findtasks.clear(); renderFindResults(); } else renderMyTasks();
   },
-  calday: el => { const ck = el.dataset.calk; S.calDay[ck] = S.calDay[ck] === el.dataset.day ? '' : el.dataset.day; if (ck === 'dashboard') paintDashboard(); else if (ck === 'findtasks') renderFindResults(); else renderMyTasks(); },
+  calday: el => { const ck = el.dataset.calk; S.calDay[ck] = S.calDay[ck] === el.dataset.day ? '' : el.dataset.day; if (ck === 'dashboard') paintDashboard(); else if (ck === 'findtasks') { S.selected.findtasks.clear(); renderFindResults(); } else renderMyTasks(); },
+  clearfollowsearch: () => { S.followQuery = ''; const input = $('#follow-q'); input.value = ''; paintFollowUpResults(); input.focus(); },
   followsort: el => { S.followSort = el.dataset.v; renderFollowUps(); },
-  findview: el => { S.taskView.findtasks = el.dataset.v; store.set('tm.v.find', el.dataset.v); renderFindTasks(); },
+  findview: el => { S.selected.findtasks.clear(); S.taskView.findtasks = el.dataset.v; store.set('tm.v.find', el.dataset.v); renderFindTasks(); },
   selcheck: (el, e) => { e.stopPropagation(); const id = el.dataset.id; if (el.checked) S.selected.findtasks.add(id); else S.selected.findtasks.delete(id); renderFindResults(); },
-  ftselvisible: () => { ((S.data.team && S.data.team.tasks) || []).forEach(t => S.selected.findtasks.add(t.TaskID)); renderFindResults(); },
+  ftselvisible: () => { $$('#ft-results .row-chk').forEach(cb => S.selected.findtasks.add(cb.dataset.id)); renderFindResults(); },
   ftclear: () => { S.selected.findtasks.clear(); renderFindResults(); },
   ftbulk: () => openBulkDrawer(),
   openassign: () => openAssignDrawer(),
@@ -2886,12 +2944,24 @@ const FORMS = {
     const dueRaw = $('#qa-due') ? $('#qa-due').value.trim() : '';
     const due = dueRaw ? parseDmyOrYmd(dueRaw) : todayKey();
     if (!due) { toast('Enter a valid due date as DD/MM/YYYY.', true); $('#qa-due')?.focus(); return; }
+    if (S.quickSaving) return;
+    const session = S.boot;
+    S.quickSaving = true;
     S.quickDue = due;
     try {
       const r = await api('apiCreateTask', S.token, { requestId: 'req_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10), tasks: [v], description: '', dueDate: due, assignedTo: [S.boot.user.EmpCode], notify: false });
-      i.value = ''; toast('Task added.');
+      if (session !== S.boot) return;
+      if (S.quickTitle.trim() === v) { S.quickTitle = ''; const field = $('#qa-t'); if (field) field.value = ''; }
+      toast('Task added.');
       if (!insertLocalTasks(r.createdTasks)) await loadList('mine', { silent: true });
-    } catch (e) { if (!e.auth) toast(e.message, true); }
+    } catch (e) { if (!e.auth && session === S.boot) toast(e.message, true); }
+    finally {
+      if (session === S.boot) {
+        S.quickSaving = false;
+        const submit = $('.quickadd button[type="submit"]');
+        if (submit) submit.disabled = false;
+      }
+    }
   }),
   createself: (f, b) => submitSelfTask(f, b || findSubmitBtn(f)),
   savetask: (f, b) => saveTaskEdit(f, b || findSubmitBtn(f)),
@@ -2943,14 +3013,14 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && e.target.id === 'as-title') { e.preventDefault(); ACT['as-addtitle'](); }
 });
-const applyFindFilter = debounce(() => loadList('team', { silent: true }), 300);
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'cmd-in') { CMD_IDX = 0; paintCommandList(el.value); return; }
+  if (el.id === 'qa-t') { S.quickTitle = el.value; return; }
   if (el.id === 'mine-search') { S.filters.mine.search = el.value.trim(); paintMyResults(); return; }
-  if (el.id === 'follow-q') { S.followQuery = el.value; renderFollowUps(); return; }
+  if (el.id === 'follow-q') { S.followQuery = el.value; paintFollowUpResults(); return; }
   if (el.id === 'tb-q') { S.teamBoardQuery = el.value; paintTeamBoardResults(); return; }
-  if (el.id === 'ft-search') { if (el.value.trim()) S.filters.findtasks.search = el.value.trim(); else delete S.filters.findtasks.search; applyFindFilter(); return; }
+  if (el.id === 'ft-search') { if (el.value.trim()) S.filters.findtasks.search = el.value.trim(); else delete S.filters.findtasks.search; resetFindResults(); renderFindResults(); return; }
   if (el.id === 'as-pq') { S.assignDraft.searchPeople = el.value; paintAssignPeopleList(); return; }
   if (el.id === 'as-tq') { S.assignDraft.searchTpl = el.value; syncAssignSelectionUI(); return; }
   if (el.id === 'as-title') { S.assignDraft.titleInput = el.value; paintAssignSummary(); return; }
@@ -2970,7 +3040,7 @@ document.addEventListener('change', e => {
   if (el.id === 'as-notify') { S.assignDraft.notify = el.checked; return; }
   if (el.dataset.ch === 'asperson') { if (el.checked) S.assignDraft.assignees.add(el.dataset.c); else S.assignDraft.assignees.delete(el.dataset.c); syncAssignSelectionUI(); return; }
   if (el.dataset.ch === 'astpl') { const set = S.assignDraft.tpl._all || (S.assignDraft.tpl._all = new Set()); if (el.checked) set.add(el.dataset.id); else set.delete(el.dataset.id); paintAssignSummary(); return; }
-  if (el.dataset.ch === 'ftfilter') { const f = S.filters.findtasks, k = el.dataset.k; if (el.value) f[k] = el.value; else delete f[k]; if (k === 'region') { delete f.state; delete f.division; } if (k === 'state') delete f.division; renderFindTasks(); loadList('team', { silent: true }); return; }
+  if (el.dataset.ch === 'ftfilter') { const f = S.filters.findtasks, k = el.dataset.k; if (el.value) f[k] = el.value; else delete f[k]; if (k === 'region') { delete f.state; delete f.division; } if (k === 'state') delete f.division; resetFindResults(); renderFindTasks(); $('#'+el.id)?.focus(); return; }
   if (el.dataset.ch === 'dashfilter') { const k = el.dataset.k; if (el.value) S.dashFilters[k] = el.value; else delete S.dashFilters[k]; if (k === 'region') { delete S.dashFilters.state; delete S.dashFilters.location; } if (k === 'state') delete S.dashFilters.location; loadDashboard(false); return; }
   if (el.id === 'imp-file' && el.files[0]) { handleImportFile(el.files[0]); return; }
   if (el.id === 'bk-file' && el.files[0]) {
