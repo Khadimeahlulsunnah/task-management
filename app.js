@@ -2410,8 +2410,22 @@ const IMPORT_SCHEMAS = {
   people: { title: 'People', sub: 'Employees, App Roles, locations & vault keys (max 100)', file: 'TaskManagement_People_Template', cols: ['EmpCode', 'EmpName', 'Role', 'AppRole', 'Region', 'State', 'Division', 'Nazim', 'Email', 'Password'], aliases: { empcode: 'EmpCode', code: 'EmpCode', empname: 'EmpName', name: 'EmpName', role: 'Role', approle: 'AppRole', region: 'Region', state: 'State', division: 'Division', nazim: 'Nazim', email: 'Email', password: 'Password' }, sample: m => [{ EmpCode: 'EMP101', EmpName: 'Example Supervisor', Role: (m.roles[1] || m.roles[0] || 'Manager'), AppRole: 'State Admin', Region: (m.regions[0] || 'North'), State: 'Delhi', Division: 'Central', Nazim: '', Email: 'emp101@example.com', Password: 'ChangeMe@123' }] },
   locations: { title: 'Locations', sub: 'Regions, States & Divisions (max 300)', file: 'TaskManagement_Locations_Template', cols: ['Region', 'State', 'Division', 'Active'], aliases: { region: 'Region', state: 'State', division: 'Division', active: 'Active' }, sample: () => [{ Region: 'Delhi', State: 'Delhi', Division: 'Central Delhi', Active: 'Y' }] },
   roles: { title: 'Roles', sub: 'Custom roles & hierarchy (max 200)', file: 'TaskManagement_Roles_Template', cols: ['Role', 'ParentRole', 'IsHeadOffice', 'IsAdmin', 'Active'], aliases: { role: 'Role', parentrole: 'ParentRole', parent: 'ParentRole', isheadoffice: 'IsHeadOffice', isadmin: 'IsAdmin', active: 'Active' }, sample: () => [{ Role: 'Regional Manager', ParentRole: 'Admin', IsHeadOffice: 'N', IsAdmin: 'N', Active: 'Y' }] },
-  templates: { title: 'Templates', sub: 'Reusable task templates (max 200)', file: 'TaskManagement_Templates_Template', cols: ['Title', 'Description', 'AllDesignations', 'Roles', 'Active'], aliases: { title: 'Title', description: 'Description', alldesignations: 'AllDesignations', roles: 'Roles', active: 'Active' }, sample: m => [{ Title: 'Monthly salary register', Description: 'Prepare payroll sheet.', AllDesignations: 'N', Roles: (m.roles[0] || 'Staff'), Active: 'Y' }] }
+  templates: { title: 'Templates', sub: 'Reusable task templates (max 200)', file: 'TaskManagement_Templates_Template', cols: ['Title', 'Description', 'AllDesignations', 'Roles', 'Active'], aliases: { title: 'Title', description: 'Description', alldesignations: 'AllDesignations', roles: 'Roles', active: 'Active' }, sample: m => [{ Title: 'Monthly salary register', Description: 'Prepare payroll sheet.', AllDesignations: 'N', Roles: (m.roles[0] || 'Staff'), Active: 'Y' }] },
+  tasks: { title: 'Tasks', sub: 'Bulk tasks with E2E encryption (max 200)', file: 'TaskManagement_Tasks_Template', cols: ['Title', 'Description', 'AssignedTo', 'DueDate', 'Priority', 'Status'], aliases: { title: 'Title', tasktitle: 'Title', task: 'Title', description: 'Description', desc: 'Description', instructions: 'Description', notes: 'Description', assignedto: 'AssignedTo', empcode: 'AssignedTo', assignee: 'AssignedTo', employee: 'AssignedTo', duedate: 'DueDate', due: 'DueDate', priority: 'Priority', status: 'Status' }, sample: m => [{ Title: 'Prepare weekly status report', Description: 'Compile key updates and pending items.', AssignedTo: (m.activeCodes && m.activeCodes.find(c => c !== m.meCode)) || 'EMP101', DueDate: toDmy(todayKey()), Priority: 'Normal', Status: 'Pending' }] }
 };
+function parseImportDate(val) {
+  if (val instanceof Date && !isNaN(val.getTime())) return keyOf(val);
+  if (typeof val === 'number' && isFinite(val) && val > 20000 && val < 90000) {
+    const dt = new Date(Date.UTC(1899, 11, 30) + Math.round(val) * 86400000);
+    return dt.getUTCFullYear() + '-' + pad(dt.getUTCMonth() + 1) + '-' + pad(dt.getUTCDate());
+  }
+  const s = String(val ?? '').trim();
+  if (/^\d{5}$/.test(s) && Number(s) > 20000 && Number(s) < 90000) {
+    const dt = new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000);
+    return dt.getUTCFullYear() + '-' + pad(dt.getUTCMonth() + 1) + '-' + pad(dt.getUTCDate());
+  }
+  return parseDmyOrYmd(s);
+}
 function parseCsvText(text) {
   const rows = []; let row = [], cell = '', q = false;
   const s = String(text || '').replace(/^\uFEFF/, '');
@@ -2480,14 +2494,23 @@ async function handleImportFile(file) {
     }
     const norm = rawRows.map((rw, idx) => {
       const o = { _row: idx + 2 };
-      Object.keys(rw).forEach(k => { const t = schema.aliases[k.toLowerCase().replace(/[^a-z0-9]/g, '')] || schema.cols.find(c => c.toLowerCase() === k.trim().toLowerCase()); if (t) o[t] = String(rw[k] ?? '').trim(); });
+      Object.keys(rw).forEach(k => {
+        const t = schema.aliases[k.toLowerCase().replace(/[^a-z0-9]/g, '')] || schema.cols.find(c => c.toLowerCase() === k.trim().toLowerCase());
+        if (!t) return;
+        if (t === 'DueDate' && rw[k] instanceof Date && !isNaN(rw[k].getTime())) o[t] = keyOf(rw[k]);
+        else o[t] = String(rw[k] ?? '').trim();
+      });
       return o;
     }).filter(r => schema.cols.some(c => r[c]));
     if (!norm.length) { S.importPreview = null; paintAdminImport(); return toast('No matching data rows found.', true); }
     const maxRows = kind === 'people' ? 100 : kind === 'locations' ? 300 : 200;
     const meta = S.importMeta || {}, existingCodes = new Set((meta.existingCodes || []).map(x => String(x).toUpperCase()));
+    const activeCodes = new Set(((meta.activeCodes && meta.activeCodes.length) ? meta.activeCodes : (meta.existingCodes || [])).map(x => String(x).toUpperCase()));
+    const meCode = String(meta.meCode || (S.boot && S.boot.user && S.boot.user.EmpCode) || '').toUpperCase();
     const existingEmails = new Set((meta.existingEmails || []).map(x => String(x).toLowerCase()));
     const existingTitles = new Set((meta.existingTemplateTitles || []).map(x => String(x).toLowerCase()));
+    const validPrios = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
+    const validStatuses = { pending: 'Pending', 'in progress': 'In Progress', completed: 'Completed' };
     const seen = new Set();
     S.importPreview = norm.slice(0, maxRows).map(r => {
       if (kind === 'locations') {
@@ -2508,6 +2531,22 @@ async function handleImportFile(file) {
       if (kind === 'roles') {
         if (!r.Role) return { row: r, status: 'ERROR', msg: 'Role required.' };
         if ((meta.allRoleNames || meta.roles || []).some(x => x.toLowerCase() === r.Role.toLowerCase())) return { row: r, status: 'SKIP', msg: 'Already exists.' };
+        return { row: r, status: 'READY', msg: 'Ready' };
+      }
+      if (kind === 'tasks') {
+        r.AssignedTo = (r.AssignedTo || '').toUpperCase();
+        const dYmd = parseImportDate(r.DueDate);
+        if (dYmd) r.DueDate = dYmd;
+        const pKey = (r.Priority || '').toLowerCase(), sKey = (r.Status || '').toLowerCase();
+        r.Priority = pKey ? (validPrios[pKey] || r.Priority) : 'Normal';
+        r.Status = sKey ? (validStatuses[sKey] || r.Status) : 'Pending';
+        if (!r.Title) return { row: r, status: 'ERROR', msg: 'Title required.' };
+        if (r.Title.length > 200) return { row: r, status: 'ERROR', msg: 'Title max 200 chars.' };
+        if (!r.AssignedTo || !activeCodes.has(r.AssignedTo)) return { row: r, status: 'ERROR', msg: 'Active AssignedTo EmpCode required.' };
+        if (!dYmd) return { row: r, status: 'ERROR', msg: 'Valid DueDate required (DD/MM/YYYY or YYYY-MM-DD).' };
+        if (!Object.values(validPrios).includes(r.Priority)) return { row: r, status: 'ERROR', msg: 'Priority must be Urgent, High, Normal, or Low.' };
+        if ((r.Priority === 'Urgent' || r.Priority === 'High') && r.AssignedTo === meCode) return { row: r, status: 'ERROR', msg: 'Self-tasks cannot use Urgent or High priority.' };
+        if (!Object.values(validStatuses).includes(r.Status)) return { row: r, status: 'ERROR', msg: 'Status must be Pending, In Progress, or Completed.' };
         return { row: r, status: 'READY', msg: 'Ready' };
       }
       if (!r.Title) return { row: r, status: 'ERROR', msg: 'Title required.' };
@@ -2872,9 +2911,22 @@ const ACT = {
   runimport: el => busy(el, async () => {
     const kind = S.importType || 'people', ready = (S.importPreview || []).filter(x => x.status === 'READY').map(x => x.row);
     if (!ready.length) return;
-    const fn = kind === 'people' ? 'apiImportPeople' : kind === 'locations' ? 'apiImportLocations' : kind === 'roles' ? 'apiImportRoles' : 'apiImportTemplates';
-    try { S.importResult = await api(fn, S.token, ready); S.importPreview = null; S.importMeta = await api('apiImportMeta', S.token).catch(() => S.importMeta); toast('Import complete.'); paintAdminImport(); }
-    catch (e) { if (!e.auth) toast(e.message, true); }
+    const fn = kind === 'people' ? 'apiImportPeople' : kind === 'locations' ? 'apiImportLocations' : kind === 'roles' ? 'apiImportRoles' : kind === 'tasks' ? 'apiImportTasks' : 'apiImportTemplates';
+    try {
+      S.importResult = await api(fn, S.token, ready);
+      S.importPreview = null;
+      if (kind === 'tasks' && S.importResult && S.importResult.createdTasks && S.importResult.createdTasks.length) {
+        insertLocalTasks(S.importResult.createdTasks);
+        S.fresh.team = 0; S.dashboard = null;
+      }
+      if (kind === 'templates') TPL_CACHE = null;
+      if (kind === 'people' || kind === 'roles' || kind === 'locations') {
+        api('apiBootstrap', S.token).then(b => { S.boot = b; }).catch(() => {});
+      }
+      S.importMeta = await api('apiImportMeta', S.token).catch(() => S.importMeta);
+      toast('Import complete.');
+      paintAdminImport();
+    } catch (e) { if (!e.auth) toast(e.message, true); }
   }),
   addsched: () => { S.admin.sched.push({ Role: '', Region: '', DayOfWeek: 1, DayOfMonth: '', Active: 'Y' }); paintSched(); },
   rmsched: el => { S.admin.sched.splice(Number(el.dataset.i), 1); paintSched(); },
