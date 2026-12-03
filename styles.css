@@ -71,7 +71,7 @@
   color-scheme:dark;
 }
 :root[data-density=compact]{--row:8px;--tap:34px}
-html,body{margin:0;padding:0;min-height:100%;width:100%;overflow-x:hidden;background:var(--canvas);color:var(--ink)}
+html,body{margin:0;padding:0;min-height:100%;width:100%;overflow-x:clip;background:var(--canvas);color:var(--ink)}
 button,input,select,textarea{font:inherit;color:inherit}
 h1,h2,h3,p,dl,dd{margin:0}
 h1{font-size:clamp(28px,3vw,42px);line-height:1.1;letter-spacing:-.045em;font-weight:700}
