@@ -398,11 +398,15 @@ function findTask(id) {
 }
 function syncMyNavBadge() {
   const cnt = ((S.data.mine && S.data.mine.tasks) || []).filter(t => t.NeedsAck).length;
-  ['#nav-badge-mine', '#bb-badge-mine'].forEach(sel => {
-    const b = $(sel); if (!b) return;
-    b.textContent = String(cnt);
-    b.hidden = cnt === 0;
-  });
+  const badge = $('#taskbar-receipts');
+  if (badge) {
+    badge.textContent = String(cnt);
+    badge.hidden = cnt === 0;
+    const btn = badge.closest('button');
+    $('#taskbar-receipt-info').textContent = cnt + ' pending receipts';
+    if (cnt) btn.setAttribute('aria-describedby', 'taskbar-receipt-info');
+    else btn.removeAttribute('aria-describedby');
+  }
 }
 function rerenderCurrentTaskView(movedId) {
   syncMyNavBadge();
@@ -629,19 +633,18 @@ function openVaultUnlockDrawer() {
   </form>`, h`<button class="btn" data-act="closedrawer">Later</button><button class="btn primary" data-act="submitform" data-f="vaultForm" data-busy="Unlocking">Unlock vault</button>`);
 }
 
-/* ================= Unified SPA Shell & Sidebar ================= */
+/* ================= Workspace shell and taskbar ================= */
 const ICONS = {
-  mine: 'M4 6h16M4 12h10M4 18h7',
-  followups: 'M12 8v4l3 2m6-2a9 9 0 1 1-18 0a9 9 0 0 1 18 0',
-  teamboard: 'M4 5h4v14H4z M10 5h4v10h-4z M16 5h4v12h-4z',
-  findtasks: 'M4 5h16M4 12h9M4 19h6 M15 16a3 3 0 1 0 6 0a3 3 0 0 0-6 0m5 3 2 2',
-  assign: 'M4 5h10v14H4z M17 12h5m-2.5-2.5v5',
-  dashboard: 'M3 20h18 M6 16V9m6 7V4m6 12v-5',
-  workload: 'M4 20c0-4 2.5-6 6-6s6 2 6 6 M10 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8 M17 7h4m-4 4h4',
-  mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
-  admin: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
-  profile: 'M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8 M4 20c0-4 3.6-6 8-6s8 2 8 6',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  mine: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
+  followups: 'M5 16c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7l1 1H4z M10 20a2.4 2.4 0 0 0 4 0',
+  teamboard: 'M3 4h18v16H3z M9 4v16m6-16v16 M5.5 8h1m5 0h1m5 0h1m-13 4h1',
+  findtasks: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0z M15.2 15.2 21 21',
+  assign: 'M21 3 14 21l-4-8-8-4 19-6z M10 13 21 3',
+  dashboard: 'M3 3h8v10H3z M15 3h6v6h-6z M3 17h8v4H3z M15 13h6v8h-6z',
+  workload: 'M3 20h18 M6 16v-5m6 5V4m6 12V8',
+  mail: 'M3 5h18v14H3z M3.5 6l8.5 7 8.5-7',
+  admin: 'M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10 M10 4v4m4 2v4m-8 2v4',
+  profile: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M15.5 9.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z M5.5 19a7 7 0 0 1 13 0',
   branch: 'M6 4v9a3 3 0 0 0 3 3h11m-4-4 4 4-4 4',
   root: 'M5 5h14v14H5z',
   pending: 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
@@ -659,72 +662,40 @@ function canAssignTeam() {
 function emptyStateH(icon, title, action, label) {
   return h`<div class="empty-state">${iconH(icon)}<h3>${title}</h3>${action && label ? h`<button type="button" class="btn sm" data-act="${action}">${label}</button>` : ''}</div>`;
 }
-function navBtn(v, label, badge) {
-  const bHtml = v === 'mine' ? h`<span id="nav-badge-mine" class="nav-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : (badge ? h`<span class="nav-badge num">${badge}</span>` : '');
-  return h`<button type="button" class="nav-item" title="${label}" data-act="tab" data-v="${v}">${iconH(v)}<span class="nav-label">${label}</span>${bHtml}</button>`;
-}
-function bbBtn(act, icon, label, v, badge) {
-  return h`<button type="button" class="bb-item ${act === 'openselftask' ? 'bb-create' : ''}" data-act="${act}" ${v ? h`data-v="${v}"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg><span>${label}</span>${v === 'mine' ? h`<span id="bb-badge-mine" class="bb-badge num" ${badge ? '' : 'hidden'}>${badge || 0}</span>` : ''}</button>`;
-}
-function openMoreNavDrawer() {
-  const u = S.boot && S.boot.user || {}, teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
-  const items = [];
-  if (teamMgr) items.push(['teamboard', 'Team board', 'Kanban view of team assignments']);
-  if (u.isAdmin) {
-    items.push(['findtasks', 'Find tasks', 'Search, calendar & bulk actions']);
-    items.push(['workload', 'Employee workload', 'Open work per team member']);
-    items.push(['mail', 'Email & reminders', 'Digests, schedules & mail queue']);
-    items.push(['admin', 'Administration', 'People, roles, locations & backups']);
-  }
-  items.push(['profile', 'Profile & settings', 'Theme, density, password & sessions']);
-  openDrawer(dheadH('More views', u.EmpName), h`<div class="stack">${items.map(([v, title, sub]) => h`<button type="button" class="btn more-link" data-act="morego" data-v="${v}">
-    ${iconH(v)}
-    <span><b>${title}</b><br><small>${sub}</small></span>
-  </button>`)}</div>`);
+const adminTaskbarViews = [
+  ['findtasks', 'Find tasks'], ['dashboard', 'Dashboard'], ['workload', 'Employee workload'],
+  ['mail', 'Email and reminders'], ['admin', 'Administration']
+];
+function taskbarButton(action, icon, label, view, receipts = 0) {
+  return h`<button type="button" class="taskbar-item" data-act="${action}" aria-label="${label}"
+    ${view ? h`data-v="${view}"` : h`aria-haspopup="dialog"`}
+    ${view === 'mine' && receipts ? h`aria-describedby="taskbar-receipt-info"` : ''}>
+    <span class="taskbar-icon">${iconH(icon)}${view === 'mine' ? h`<span id="taskbar-receipts" class="taskbar-badge num" aria-hidden="true" ${receipts ? '' : 'hidden'}>${receipts}</span>` : ''}</span>
+    ${view === 'mine' ? h`<span hidden id="taskbar-receipt-info">${receipts} pending receipts</span>` : ''}
+    <span class="taskbar-tip" aria-hidden="true">${label}</span>
+  </button>`;
 }
 function renderApp() {
   const b = S.boot, u = b.user, teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
   const ackCnt = S.data.mine && S.data.mine.ackTasks ? S.data.mine.ackTasks.length : 0;
   mount($('#root'), h`<header class="app-head">
-      <div class="head-brand"><div class="brand"><span class="mark">TM</span><span id="app-brand">${b.app.name}</span></div></div>
-      <div class="head-main"><div class="head-main-in">
+      <div class="workspace-frame header-content">
+        <div class="brand"><span class="mark">TM</span><span id="app-brand">${b.app.name}</span></div>
         <button type="button" class="btn sm head-cmd-btn no-print" data-act="opencmd" title="Search views and loaded tasks (Ctrl+K)" aria-haspopup="dialog" aria-label="Search views and loaded tasks"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="head-cmd-lbl">Search views and tasks…</span><span class="kbd-hint">Ctrl+K</span></button>
-        <div class="head-right">
-          <button type="button" class="user-pill no-print" data-act="tab" data-v="profile" aria-label="Profile and settings (${u.EmpName})">
+        <button type="button" class="user-pill no-print" data-act="tab" data-v="profile" aria-label="Profile and settings (${u.EmpName})">
             <span class="avatar-sm">${initials(u.EmpName)}</span>
             <span class="user-pill-name">${u.EmpName}</span>
           </button>
-        </div>
-      </div></div>
+      </div>
     </header>
-    <div class="layout">
-      <nav class="sidebar no-print" aria-label="Workspace">
-        <div class="nav-sec">My Workspace</div>
-        ${navBtn('mine', 'Tasks', ackCnt)}
-        ${teamMgr ? h`<div class="nav-sec">Supervisor</div>
-          ${navBtn('followups', 'Follow-ups')}
-          ${navBtn('teamboard', 'Team board')}
-          ${u.isAdmin ? h`${navBtn('findtasks', 'Find tasks')}
-            ${navBtn('dashboard', 'Dashboard')}
-            ${navBtn('workload', 'Workload')}` : ''}` : ''}
-        ${u.isAdmin ? h`<div class="nav-sec">Operations</div>
-          ${navBtn('mail', 'Email & reminders')}
-          ${navBtn('admin', 'Admin')}` : ''}
-        <div class="nav-grow"></div>
-        ${navBtn('profile', 'Profile & settings')}
-      </nav>
-      <main class="page" id="view"></main>
-    </div>
-    <nav class="bottom-bar no-print" aria-label="Mobile taskbar">
-      ${bbBtn('tab', 'mine', 'Tasks', 'mine', ackCnt)}
-      ${u.isAdmin ? h`${bbBtn('tab', 'followups', 'Follow-ups', 'followups')}
-        ${bbBtn('tab', 'dashboard', 'Dashboard', 'dashboard')}
-        ${bbBtn('morenav', 'more', 'More', '__more__')}`
-      : teamMgr ? h`${bbBtn('tab', 'followups', 'Follow-ups', 'followups')}
-        ${bbBtn('tab', 'teamboard', 'Team board', 'teamboard')}
-        ${bbBtn('tab', 'profile', 'Profile', 'profile')}`
-      : h`${bbBtn('openselftask', 'add', 'New task', '')}
-        ${bbBtn('tab', 'profile', 'Profile', 'profile')}`}
+    <main class="workspace-frame page" id="view"></main>
+    <nav class="taskbar ${u.isAdmin ? 'taskbar-admin' : ''} no-print" aria-label="Workspace">
+      ${taskbarButton('tab', 'mine', 'Tasks', 'mine', ackCnt)}
+      ${teamMgr ? taskbarButton('tab', 'followups', 'Follow-ups', 'followups') : ''}
+      ${canAssignTeam() ? taskbarButton('openassign', 'assign', 'Assign task') : taskbarButton('openselftask', 'add', 'New task')}
+      ${teamMgr ? taskbarButton('tab', 'teamboard', 'Team board', 'teamboard') : ''}
+      ${u.isAdmin ? adminTaskbarViews.map(([id, label]) => taskbarButton('tab', id, label, id)) : ''}
+      ${taskbarButton('tab', 'profile', 'Profile and settings', 'profile')}
     </nav>`);
   showView(S.view);
 }
@@ -736,12 +707,9 @@ function showView(v) {
   if (['findtasks', 'dashboard', 'workload', 'mail', 'admin'].includes(v) && !u.isAdmin) v = 'mine';
   if (v !== 'findtasks' && S.data.findtasks?.loading) S.data.findtasks = null;
   S.view = v;
-  const inMore = u.isAdmin && ['teamboard', 'findtasks', 'workload', 'mail', 'admin', 'profile'].includes(v);
-  $$('.nav-item').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  $$('.bb-item').forEach(b => {
-    const bv = b.dataset.v;
-    const on = bv === v || (bv === '__more__' && inMore);
-    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  $('#view').dataset.view = v;
+  $$('.taskbar-item[data-v]').forEach(b => {
+    if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
   pulseEnter($('#view'));
@@ -985,8 +953,7 @@ function taskRowH(t, scope, movedId) {
   </div>`;
 }
 function renderMyTasks(movedId) {
-  const u = S.boot.user, d = S.data.mine, allTasks = (d && d.tasks) || [];
-  const teamMgr = !!(u && (u.hasTeam || u.isNazim || u.isAdmin));
+  const d = S.data.mine, allTasks = (d && d.tasks) || [];
   const viewMode = S.taskView.mine || 'board';
   const f = S.filters.mine || {};
   const next = nextUpTask(allTasks);
@@ -998,7 +965,7 @@ function renderMyTasks(movedId) {
       <div class="actions">
         ${ackIds.length > 1 ? h`<button type="button" class="btn danger" data-act="ackall" data-busy="Confirming">Confirm ${ackIds.length} pending receipts</button>` : ''}
         <button type="button" class="btn" data-act="refreshmine" data-busy="Refreshing">↻ Refresh</button>
-        ${canAssignTeam() ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button><button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : h`<button type="button" class="btn primary ${teamMgr ? '' : 'employee-create'}" data-act="openselftask">${teamMgr ? '+ Personal task' : '+ New task'}</button>`}
+        ${canAssignTeam() ? h`<button type="button" class="btn" data-act="openselftask">+ Personal task</button>` : ''}
       </div>
     </div>
     <section class="focus-card" aria-label="Next task">
@@ -1227,7 +1194,6 @@ function renderFollowUps() {
       <div><div class="overline">Supervisor</div><h1>Follow-ups</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        ${canAssignTeam() ? h`<button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : ''}
       </div>
     </div>
     <div class="row">
@@ -1302,7 +1268,6 @@ function renderTeamBoard(movedId) {
       <div><div class="overline">Supervisor</div><h1>Team board</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        ${canAssignTeam() ? h`<button type="button" class="btn primary" data-act="openassign">+ Assign task</button>` : ''}
       </div>
     </div>
     <div class="tools">
@@ -1342,7 +1307,6 @@ function renderFindTasks() {
       <div><div class="overline">Supervisor</div><h1>Find tasks</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
       </div>
     </div>
     <div class="seg" role="group" aria-label="Layout" style="margin-bottom:14px">
@@ -1861,7 +1825,6 @@ function renderWorkload() {
       <div><div class="overline">Supervisor</div><h1>Employee workload</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-act="refreshteam" data-busy="Refreshing">↻ Refresh</button>
-        <button type="button" class="btn primary" data-act="openassign">+ Assign task</button>
       </div>
     </div>
     <div class="tools">
@@ -2883,8 +2846,6 @@ const ACT = {
   'as-selall': () => { $$('[data-ch="asperson"]').forEach(c => { c.checked = true; S.assignDraft.assignees.add(c.dataset.c); }); syncAssignSelectionUI(); },
   'as-selnone': () => { S.assignDraft.assignees.clear(); $$('[data-ch="asperson"]').forEach(c => { c.checked = false; }); syncAssignSelectionUI(); },
   openselftask: () => openSelfTaskDrawer(),
-  morenav: () => openMoreNavDrawer(),
-  morego: el => { closeDrawer(true); showView(el.dataset.v); },
   'as-addtitle': () => { const i = $('#as-title'); if (!i) return; const v = i.value.trim(); if (v) { S.assignDraft.titles.push(v); S.assignDraft.titleInput = ''; i.value = ''; paintAssignQueuedTitles(); paintAssignSummary(); i.focus(); } },
   'as-rmtitle': el => { S.assignDraft.titles.splice(Number(el.dataset.i), 1); paintAssignQueuedTitles(); paintAssignSummary(); },
   clearassign: () => { S.assignDraft = { assignees: new Set(), titles: [], titleInput: '', notes: '', due: '', priority: 'Normal', notify: true, tpl: {}, searchPeople: '', searchTpl: '' }; openAssignDrawer(); },
@@ -3251,7 +3212,7 @@ async function start() {
     const r = await api('apiBootstrap', tok);
     enter(r);
   } catch (e) {
-    if (!e.auth) mount($('#root'), h`<main class="page"><div class="box stack"><h1>Could not connect</h1><p class="sub">${e.message}</p><div class="actions"><button class="btn primary" data-act="restart">Try again</button><button class="btn" data-act="signout">Sign in again</button></div></div></main>`);
+    if (!e.auth) mount($('#root'), h`<main class="workspace-frame page"><div class="box stack"><h1>Could not connect</h1><p class="sub">${e.message}</p><div class="actions"><button class="btn primary" data-act="restart">Try again</button><button class="btn" data-act="signout">Sign in again</button></div></div></main>`);
   }
 }
 start();
