@@ -2,6 +2,14 @@
 [hidden]{display:none!important}
 :root{
   --canvas:#f5f6f5;
+  --workspace-width:1280px;
+  --workspace-gutter:clamp(16px,3vw,40px);
+  --taskbar-height:56px;
+  --taskbar-bottom:calc(10px + env(safe-area-inset-bottom,0px));
+  --taskbar-space:calc(var(--taskbar-height) + var(--taskbar-bottom));
+  --taskbar-bg:#191c1e;
+  --taskbar-active:#373b3f;
+  --taskbar-ink:#f3f5f6;
   --bg:#ffffff;
   --control-line:#9aa39d;
   --on-red:#fff;
@@ -221,36 +229,56 @@ select:has(option:is([value="Completed"],[value="SENT"],[value="READY"],[value="
 .field-err:empty{display:none}
 @media(prefers-reduced-motion:no-preference){.stack-art{animation:settle .6s ease-out}@keyframes settle{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}}
 
-/* App Shell (Connected Header + Fixed Sidebar + Aligned Workspace) */
-.app-head{height:60px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:236px minmax(0,1fr);align-items:stretch;background:var(--bg);position:sticky;top:0;z-index:40}
-.head-brand{display:flex;align-items:center;padding:0 16px;background:var(--nav-bg);border-right:1px solid var(--line);min-width:0}
-.head-main{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 clamp(18px,2.5vw,36px);min-width:0}
-.head-main-in{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;max-width:1380px}
-.btn.head-cmd-btn{justify-content:flex-start;min-height:36px;width:min(360px,58%);background:var(--soft);color:var(--muted)}
+/* Workspace shell */
+.workspace-frame{box-sizing:border-box;width:100%;max-width:var(--workspace-width);margin-inline:auto;padding-inline:var(--workspace-gutter)}
+.app-head{border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:40}
+.header-content{min-height:60px;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,360px) minmax(0,1fr);align-items:center;gap:16px}
+#app-brand,.user-pill-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn.head-cmd-btn{justify-content:flex-start;min-height:36px;width:100%;background:var(--soft);color:var(--muted)}
 .head-cmd-btn .kbd-hint{margin-left:auto}
 .page h1{font-size:clamp(26px,2.5vw,30px);letter-spacing:-.03em}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;min-width:0;letter-spacing:-.01em}
 .mark{background:var(--accent);color:var(--on);border-radius:var(--r);padding:5px 7px;font-size:13px;font-weight:750;letter-spacing:-.02em;flex:none}
-.head-right{display:flex;align-items:center;gap:8px;flex:none}
-.user-pill{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--line);border-radius:var(--pill);background:var(--bg);font-size:13px;font-weight:600;min-height:34px}
+.user-pill{justify-self:end;min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--line);border-radius:var(--pill);background:var(--bg);font-size:13px;font-weight:600;min-height:34px}
 .user-pill:hover{background:var(--soft)}
 .avatar-sm{width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
 .kbd-hint{font-size:11px;padding:1px 5px;border:1px solid var(--line);border-radius:var(--r-sm);color:var(--muted);background:var(--soft);font-weight:600}
 
-.layout{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:calc(100vh - 60px);min-height:calc(100dvh - 60px)}
-.sidebar{position:sticky;top:60px;height:calc(100vh - 60px);height:calc(100dvh - 60px);overflow-y:auto;align-self:start;border-right:1px solid var(--line);padding:16px 12px;background:var(--nav-bg);display:flex;flex-direction:column;gap:3px}
-.nav-sec{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:14px 12px 5px}
-.nav-sec:first-child{padding-top:2px}
-.nav-item{position:relative;display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:var(--muted);font-weight:600;font-size:14px;border-radius:var(--r);padding:9px 12px;min-height:38px;transition:background-color .12s,color .12s}
-.nav-item:hover{background:var(--hover);color:var(--ink)}
-.nav-item[aria-current=page]{background:var(--nav-active);color:var(--ink);font-weight:700}
-.nav-item[aria-current=page]::before{content:"";position:absolute;left:0;inset-block:8px;width:3px;background:var(--accent);border-radius:var(--pill)}
-.nav-item svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.nav-badge{margin-left:auto;font-size:11px;font-weight:700;padding:1px 7px;border-radius:var(--pill);background:var(--red-wash);color:var(--red)}
-.nav-grow{flex:1}
-.bottom-bar{display:none}
-
-main.page{padding:24px clamp(18px,2.5vw,36px) 60px;min-width:0;max-width:1440px;width:100%;margin:0}
+main.page{min-width:0;padding-block:24px 36px}
+main#view{min-height:calc(100dvh - 60px);padding-bottom:calc(var(--taskbar-space) + 28px)}
+#view[data-view=profile]{max-width:min(var(--workspace-width),960px)}
+html:has(.taskbar){scroll-padding-block:70px calc(var(--taskbar-space) + 12px)}
+.taskbar{
+  position:fixed;z-index:45;bottom:var(--taskbar-bottom);inset-inline:0;margin-inline:auto;
+  display:grid;grid-auto-flow:column;grid-auto-columns:clamp(44px,16vw,60px);gap:2px;
+  width:max-content;height:var(--taskbar-height);align-content:center;
+  padding:5px 8px;border:1px solid #43474a;border-radius:var(--pill);
+  background:var(--taskbar-bg);color:var(--taskbar-ink);box-shadow:0 4px 16px rgb(0 0 0 / .18);
+}
+.taskbar-admin{grid-auto-columns:clamp(44px,calc((100vw - 76px) / 10),60px)}
+.taskbar-item{
+  display:grid;position:relative;place-items:center;height:44px;min-width:44px;
+  padding:0;border:0;border-radius:var(--pill);background:transparent;color:inherit;
+}
+.taskbar-item[aria-current=page]{background:var(--taskbar-active);color:white}
+.taskbar-item[aria-current=page][data-v=mine] svg{fill:currentColor}
+.taskbar-item:focus-visible{outline:2px solid var(--taskbar-ink);outline-offset:-2px}
+.taskbar-icon{position:relative;display:grid;place-items:center}
+.taskbar-icon svg{width:22px;height:22px}
+.taskbar-tip{
+  position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);
+  padding:5px 9px;border-radius:var(--r);background:var(--taskbar-bg);color:var(--taskbar-ink);
+  font-size:13px;line-height:1.3;white-space:nowrap;visibility:hidden;pointer-events:none;z-index:1;
+}
+.taskbar-item:last-child .taskbar-tip{left:auto;right:0;transform:none}
+.taskbar-item:first-child .taskbar-tip{left:0;transform:none}
+.taskbar-item:focus-visible .taskbar-tip{visibility:visible}
+@media(hover:hover){
+  .taskbar-item:hover{background:var(--taskbar-active)}
+  .taskbar-item:hover .taskbar-tip{visibility:visible}
+}
+@media(forced-colors:active){.taskbar-item[aria-current=page]{outline:2px solid Highlight;outline-offset:-3px}}
+.taskbar-badge{position:absolute;bottom:50%;left:55%;padding:1px 4px;border-radius:var(--pill);background:var(--red);color:var(--on-red);font-size:10px;line-height:1.2}
 .heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:16px;margin-bottom:20px;border-bottom:1px solid var(--line)}
 .overline{font-size:13px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
@@ -261,7 +289,7 @@ main.page{padding:24px clamp(18px,2.5vw,36px) 60px;min-width:0;max-width:1440px;
 .tabs button{border-color:transparent;background:transparent;color:var(--muted);min-height:34px;padding:6px 12px;border-radius:var(--r);transition:background-color .14s,color .14s}
 .tabs button:hover{background:var(--soft);color:var(--ink)}
 .tabs button[aria-pressed=true]{background:var(--nav-active);color:var(--ink);font-weight:700}
-.nav-badge:not([hidden]),.bb-badge:not([hidden]){animation:badge-pop .22s cubic-bezier(.2,.9,.3,1)}
+.taskbar-badge:not([hidden]){animation:badge-pop .22s cubic-bezier(.2,.9,.3,1)}
 @keyframes badge-pop{0%{transform:scale(.7);opacity:0}70%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
 .view-enter{animation:view-settle .18s cubic-bezier(.2,.9,.3,1)}
 @keyframes view-settle{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
@@ -476,6 +504,7 @@ dialog.drawer::backdrop{background:rgba(20,24,22,.28);animation:fade-in .18s eas
 .meter{display:flex;height:8px;border-radius:var(--pill);background:var(--soft);overflow:hidden;margin:8px 0}
 
 /* Toasts & Command Palette */
+#root:has(.taskbar) ~ #toasts{bottom:calc(var(--taskbar-space) + 12px)}
 #toasts{position:fixed;bottom:18px;right:18px;z-index:120;display:grid;gap:8px;max-width:min(380px,calc(100vw - 36px))}
 .toast{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;border-radius:var(--r-lg);background:var(--ink);color:var(--on);font-size:13px;font-weight:550;box-shadow:var(--shadow);animation:toast-in .2s cubic-bezier(.2,.9,.3,1);transition:opacity .16s ease,transform .16s ease}
 .toast.is-out{opacity:0;transform:translateY(6px)}
@@ -501,8 +530,6 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
 
 /* Shared components */
 .m-0{margin:0}
-.more-link.btn{width:100%;justify-content:flex-start;text-align:left;padding:12px 14px}
-.more-link small{font-weight:400}
 .tree-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 12px;border:1px solid var(--line);border-radius:var(--r);margin:0 0 6px min(calc(var(--depth) * 24px),18%)}
 .tree-row small{margin-left:auto}
 .ui-icon{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
@@ -518,13 +545,11 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
 .find-filters select{flex:0 1 185px;width:auto;max-width:100%}
 .follow-table .link{max-width:100%;overflow-wrap:anywhere}
 /* Responsive */
-@media(min-width:721px) and (max-width:1100px){
-  .app-head,.layout{grid-template-columns:64px minmax(0,1fr)}
-  .sidebar{padding:14px 6px}
-  .head-brand,.nav-item{justify-content:center;padding-inline:0}
-  #app-brand,.nav-label,.nav-sec{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}
-  .nav-sec+.nav-item{margin-top:10px}
-  .nav-badge{position:absolute;right:0;top:0;padding:0 4px}
+@media(max-width:640px){
+  :root:has(.taskbar-admin){--taskbar-height:102px}
+  .taskbar-admin{grid-template-columns:repeat(5,clamp(44px,16vw,60px));grid-auto-flow:row;border-radius:28px}
+  .taskbar-admin .taskbar-item:nth-child(5n) .taskbar-tip{left:auto;right:0;transform:none}
+  .taskbar-admin .taskbar-item:nth-child(5n+1) .taskbar-tip{left:0;transform:none}
 }
 @media(max-width:900px){
   .twocol,.threecol{grid-template-columns:1fr}
@@ -532,34 +557,10 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
 }
 
 @media(max-width:720px){
-  .app-head{display:flex;justify-content:space-between;padding:0 14px}
-  .head-brand{padding:0;background:transparent;border-right:0}
-  .head-main{padding:0;flex:0 1 auto}
-  .head-main-in{gap:6px}
-  .layout{display:block;min-height:calc(100dvh - 60px)}
-  .sidebar{display:none}
-  main.page{padding:18px 16px calc(86px + env(safe-area-inset-bottom))}
-  .bottom-bar{
-    display:flex;align-items:stretch;justify-content:space-around;gap:2px;
-    position:fixed;inset:auto 0 0 0;z-index:45;
-    background:var(--nav-bg);border-top:1px solid var(--line);
-    padding:4px 6px calc(4px + env(safe-area-inset-bottom));
-  }
-  .bb-item{
-    flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-    border:0;background:transparent;color:var(--muted);padding:6px 4px;min-height:52px;border-radius:var(--r);
-    font-size:13px;font-weight:600;position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-    transition:background-color .14s,color .14s,transform .1s;
-  }
-  .bb-item:active{transform:scale(.95)}
-  .bb-item svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-  .bb-item[aria-current=page]{color:var(--ink);background:var(--nav-active);font-weight:700}
-  .bb-badge{position:absolute;top:4px;right:calc(50% - 18px);font-size:10px;line-height:1.2;padding:1px 5px;border-radius:var(--pill);background:var(--red);color:var(--on-red);font-weight:700}
-  #toasts{bottom:calc(74px + env(safe-area-inset-bottom))}
+  .header-content{min-height:54px;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
+  main#view{padding-top:18px;min-height:calc(100dvh - 54px)}
   .board{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:86%;overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-inline:contain;padding:4px 4px 12px;gap:10px}
   .column{scroll-snap-align:start}
-  .bb-item.bb-create{overflow:visible}
-  .bb-create svg{width:34px;height:34px;padding:8px;margin-top:-12px;background:var(--accent);color:var(--on);border-radius:50%;box-shadow:var(--card-shadow)}
   .trow{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:5px 10px;padding-inline:10px}
   .trow .tick{grid-column:1;grid-row:1}
   .trow-main{grid-column:2;grid-row:1}
@@ -569,8 +570,6 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
   .btn.head-cmd-btn{width:auto;padding:7px 10px}
 }
 @media(max-width:720px){
-  .app-head{height:54px}
-  .layout{min-height:calc(100dvh - 54px)}
   .head-cmd-lbl,.kbd-hint,.user-pill-name{display:none}
   .user-pill{padding:3px;min-height:32px;border-color:transparent}
   .head-cmd-btn{padding:6px 8px;min-height:32px}
@@ -585,7 +584,7 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
   .focus-card{padding:12px 14px;gap:10px;margin-bottom:12px;flex-direction:row;align-items:center}
   .focus-card h2{font-size:16px;margin:2px 0}
   .focus-meta{font-size:13px}
-  .quickadd,.heading .employee-create{display:none}
+  .quickadd{display:none}
   .find-filters select{flex:1 1 135px}
   table.follow-table{display:block;min-width:0}
   .follow-table colgroup{display:none}
@@ -603,8 +602,7 @@ dialog.modal[open]::backdrop{animation:fade-in .15s ease-out}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{
-  .app-head,.sidebar,.bottom-bar,.tabs,.tools,.actions,.chips,.no-print,#drawer,#confirm-modal,#toasts,#cmd-root{display:none!important}
-  .layout{display:block}
-  main.page{padding:0;max-width:100%}
+  .app-head,.taskbar,.tabs,.tools,.actions,.chips,.no-print,#drawer,#confirm-modal,#toasts,#cmd-root{display:none!important}
+  main.page,main#view{padding:0;max-width:none;min-height:0}
   .box,.metric,.tablewrap{break-inside:avoid}
 }
