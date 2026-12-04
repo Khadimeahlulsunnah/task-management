@@ -240,7 +240,7 @@ const S = {
   older: { mine: { beforeMs: 0, excludeIds: [], exhausted: false }, team: { beforeMs: 0, excludeIds: [], exhausted: false } },
   followSort: 'reason', followQuery: '',
   teamBoardQuery: '', teamBoardOwner: '',
-  seq: {}, fresh: {},
+  seq: {}, fresh: {}, listLoads: {},
   selected: { findtasks: new Set() },
   adminSel: { people: new Set(), templates: new Set(), roles: new Set(), locations: new Set() },
   openId: '', openTask: null, historyCache: {},
@@ -327,7 +327,7 @@ function resetSessionState() {
   store.del('tm.token');
   S.token = ''; S.boot = null; S.data = { mine: null, team: null };
   S.older = { mine: { beforeMs: 0, excludeIds: [], exhausted: false }, team: { beforeMs: 0, excludeIds: [], exhausted: false } };
-  S.fresh = {}; S.seq = {}; S.openId = ''; S.openTask = null; S.historyCache = {};
+  S.fresh = {}; S.seq = {}; S.listLoads = {}; S.openId = ''; S.openTask = null; S.historyCache = {};
   S.selected.findtasks.clear();
   Object.keys(S.adminSel).forEach(k => S.adminSel[k].clear());
   S.dashboard = null; S.dashFilters = {}; S.mailData = null;
@@ -527,9 +527,15 @@ async function loadList(scope, opt) {
     if (!e.auth && seq === S.seq[scope]) toast(e.message, true);
   }
 }
-async function ensureTeamFresh(force) {
-  const age = Date.now() - (S.fresh.team || 0);
-  if (force || !S.data.team || age > 60000) await loadList('team', { silent: !!S.data.team, forceRefresh: !!force });
+async function ensureListFresh(scope, force = false) {
+  const loads = S.listLoads;
+  if (!force && loads[scope]) return loads[scope];
+  const cached = S.data[scope];
+  if (!force && cached && Date.now() - (S.fresh[scope] || 0) <= 60000) return;
+  const pending = loadList(scope, { silent: !!cached, forceRefresh: force });
+  loads[scope] = pending;
+  try { await pending; }
+  finally { if (loads[scope] === pending) delete loads[scope]; }
 }
 async function loadOlderCompleted(scope, btn) {
   const d = S.data[scope]; if (!d) return;
@@ -702,21 +708,31 @@ function renderApp() {
 function showView(v) {
   const u = S.boot && S.boot.user; if (!u) return;
   const teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
-  if (v === 'assign') { showView('mine'); if (canAssignTeam()) openAssignDrawer(); return; }
+  if (v === 'assign') { if (canAssignTeam()) openAssignDrawer(); return; }
   if (['followups', 'teamboard'].includes(v) && !teamMgr) v = 'mine';
   if (['findtasks', 'dashboard', 'workload', 'mail', 'admin'].includes(v) && !u.isAdmin) v = 'mine';
   if (v !== 'findtasks' && S.data.findtasks?.loading) S.data.findtasks = null;
+  const view = $('#view');
+  const previous = view.dataset.view;
+  const destinations = $$('.taskbar-item[data-v]');
+  const from = destinations.findIndex(b => b.dataset.v === previous);
+  const to = destinations.findIndex(b => b.dataset.v === v);
   S.view = v;
-  $('#view').dataset.view = v;
-  $$('.taskbar-item[data-v]').forEach(b => {
+  view.dataset.view = v;
+  destinations.forEach(b => {
     if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
-  pulseEnter($('#view'));
-  if (v === 'mine') { renderMyTasks(); if (!S.data.mine || (Date.now() - (S.fresh.mine || 0)) > 60000) loadList('mine', { silent: !!S.data.mine }); return; }
-  if (v === 'followups') { renderFollowUps(); ensureTeamFresh(false); return; }
-  if (v === 'teamboard') { renderTeamBoard(); ensureTeamFresh(false); return; }
-  if (v === 'findtasks') { renderFindTasks(); if (!S.data.team || (Date.now() - (S.fresh.team || 0)) > 60000) loadList('team', { silent: !!S.data.team }); return; }
+  if (previous !== v) {
+    view.classList.remove('slide-forward', 'slide-back');
+    if (from >= 0 && to >= 0 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      pulseEnter(view, to > from ? 'slide-forward' : 'slide-back');
+    }
+  }
+  if (v === 'mine') { renderMyTasks(); ensureListFresh('mine'); return; }
+  if (v === 'followups') { renderFollowUps(); ensureListFresh('team'); return; }
+  if (v === 'teamboard') { renderTeamBoard(); ensureListFresh('team'); return; }
+  if (v === 'findtasks') { renderFindTasks(); ensureListFresh('team'); return; }
   if (v === 'dashboard') { renderDashboard(); return; }
   if (v === 'workload') { renderWorkload(); return; }
   if (v === 'mail') { renderMail(); return; }
@@ -1833,7 +1849,7 @@ function renderWorkload() {
     </div>
     <div id="wl-body"></div>`);
   paintWorkloadOptions();
-  if (!S.data.team) ensureTeamFresh(false).then(() => { if (S.view === 'workload') paintWorkloadBody(); });
+  if (!S.data.team) ensureListFresh('team').then(() => { if (S.view === 'workload') paintWorkloadBody(); });
   else paintWorkloadBody();
 }
 function paintWorkloadBody() {
@@ -2822,7 +2838,7 @@ const ACT = {
   retryfind: () => { const d = S.data.findtasks; if (d && !d.loading) return readFindPage(d, !!d.nextOffset); },
   clearfindfilters: () => { S.filters.findtasks = {}; resetFindResults(); renderFindTasks(); $('#ft-search')?.focus(); },
   refreshmine: el => busy(el, () => loadList('mine', { silent: true, forceRefresh: true })),
-  refreshteam: el => busy(el, () => ensureTeamFresh(true).then(() => rerenderCurrentTaskView())),
+  refreshteam: el => busy(el, () => ensureListFresh('team', true).then(() => rerenderCurrentTaskView())),
   loadmoremine: el => busy(el, () => loadList('mine', { append: true })),
   loadoldermine: el => loadOlderCompleted('mine', el),
   loadmorefind: el => busy(el, () => needsFindPage() ? readFindPage(S.data.findtasks, true) : loadList('team', { append: true })),
