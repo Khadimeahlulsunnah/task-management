@@ -293,6 +293,32 @@ html:has(.taskbar){scroll-padding-block:70px calc(var(--taskbar-space) + 12px)}
 @keyframes badge-pop{0%{transform:scale(.7);opacity:0}70%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
 .view-enter{animation:view-settle .18s cubic-bezier(.2,.9,.3,1)}
 @keyframes view-settle{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media screen and (prefers-reduced-motion:no-preference){
+  #view.slide-forward{--slide-offset:28px}
+  #view.slide-back{--slide-offset:-28px}
+  #view:is(.slide-forward,.slide-back){
+    position:relative;
+    animation:workspace-slide 200ms cubic-bezier(.2,.75,.25,1);
+  }
+  @keyframes workspace-slide{
+    from{transform:translateX(var(--slide-offset));opacity:.92}
+    to{transform:translateX(0);opacity:1}
+  }
+}
+@media screen and (min-width:901px) and (prefers-reduced-motion:no-preference){
+  #view:is(.slide-forward,.slide-back)::before{
+    content:"";position:absolute;top:24px;width:14px;height:min(54vh,420px);
+    background:var(--bg);border:1px solid var(--line2);border-radius:var(--r-lg);
+    pointer-events:none;visibility:hidden;filter:blur(2px);
+    animation:workspace-edge 200ms ease-out;
+  }
+  #view.slide-forward::before{left:0}
+  #view.slide-back::before{right:0}
+  @keyframes workspace-edge{
+    from{visibility:visible;opacity:.65;transform:translateX(calc(0px - var(--slide-offset)))}
+    to{visibility:visible;opacity:0;transform:translateX(calc(-2 * var(--slide-offset)))}
+  }
+}
 details[open]>*:not(summary){animation:fade-in .16s ease-out}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 .card-col{display:flex;flex-direction:column;gap:12px}
