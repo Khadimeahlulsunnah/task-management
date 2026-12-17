@@ -684,9 +684,11 @@ function taskbarButton(action, icon, label, view, receipts = 0) {
 function renderApp() {
   const b = S.boot, u = b.user, teamMgr = !!(u.hasTeam || u.isNazim || u.isAdmin);
   const ackCnt = S.data.mine && S.data.mine.ackTasks ? S.data.mine.ackTasks.length : 0;
-  mount($('#root'), h`<header class="app-head">
+  mount($('#root'), h`<div class="workspace-shell">
+    <header class="app-head">
+      <div class="rail-brand"><span class="mark">TM</span></div>
       <div class="workspace-frame header-content">
-        <div class="brand"><span class="mark">TM</span><span id="app-brand">${b.app.name}</span></div>
+        <div class="brand"><span id="app-brand">${b.app.name}</span></div>
         <button type="button" class="btn sm head-cmd-btn no-print" data-act="opencmd" title="Search views and loaded tasks (Ctrl+K)" aria-haspopup="dialog" aria-label="Search views and loaded tasks"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="head-cmd-lbl">Search views and tasks…</span><span class="kbd-hint">Ctrl+K</span></button>
         <button type="button" class="user-pill no-print" data-act="tab" data-v="profile" aria-label="Profile and settings (${u.EmpName})">
             <span class="avatar-sm">${initials(u.EmpName)}</span>
@@ -694,15 +696,21 @@ function renderApp() {
           </button>
       </div>
     </header>
-    <main class="workspace-frame page" id="view"></main>
-    <nav class="taskbar ${u.isAdmin ? 'taskbar-admin' : ''} no-print" aria-label="Workspace">
+    <nav class="taskbar no-print" aria-label="Workspace">
       ${taskbarButton('tab', 'mine', 'Tasks', 'mine', ackCnt)}
       ${teamMgr ? taskbarButton('tab', 'followups', 'Follow-ups', 'followups') : ''}
       ${canAssignTeam() ? taskbarButton('openassign', 'assign', 'Assign task') : taskbarButton('openselftask', 'add', 'New task')}
       ${teamMgr ? taskbarButton('tab', 'teamboard', 'Team board', 'teamboard') : ''}
       ${u.isAdmin ? adminTaskbarViews.map(([id, label]) => taskbarButton('tab', id, label, id)) : ''}
       ${taskbarButton('tab', 'profile', 'Profile and settings', 'profile')}
-    </nav>`);
+    </nav>
+    <main class="workspace-frame page" id="view"></main>
+  </div>`);
+  // The fixed labels sit outside the scrolling menu so they can extend into the workspace.
+  const menu = $('.taskbar');
+  menu.addEventListener('scroll', () => {
+    menu.style.setProperty('--label-offset', `${-menu.scrollTop}px`);
+  }, { passive: true });
   showView(S.view);
 }
 function showView(v) {
@@ -724,6 +732,8 @@ function showView(v) {
   });
   window.scrollTo(0, 0);
   if (previous !== v) {
+    // Keep the active icon visible after a shortcut or search on a short screen.
+    if (to >= 0) destinations[to].scrollIntoView({ block: 'nearest' });
     view.classList.remove('slide-forward', 'slide-back');
     if (from >= 0 && to >= 0 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       pulseEnter(view, to > from ? 'slide-forward' : 'slide-back');
@@ -921,9 +931,10 @@ function monthCalendarH(items, calKey) {
     const dayItems = byDay[k] || [];
     const openCnt = dayItems.filter(x => x.Status !== 'Completed').length;
     const lateCnt = dayItems.filter(x => x.Overdue).length;
-    cells.push(h`<button type="button" class="cal-date ${k === td ? 'is-today' : ''}" data-act="calday" data-calk="${calKey}" data-day="${k}" aria-pressed="${selDay === k}">
+    const taskLabel = dayItems.length === 1 ? 'task' : 'tasks';
+    cells.push(h`<button type="button" class="cal-date ${k === td ? 'is-today' : ''}" data-act="calday" data-calk="${calKey}" data-day="${k}" aria-label="${fmtFullDate(k)}, ${dayItems.length} ${taskLabel}" aria-pressed="${selDay === k}">
       <b class="num">${d}</b>
-      ${dayItems.length ? h`<span class="tag ${lateCnt ? 'red' : openCnt ? '' : 'green'}">${dayItems.length} task${dayItems.length === 1 ? '' : 's'}</span>` : ''}
+      ${dayItems.length ? h`<span class="tag ${lateCnt ? 'red' : openCnt ? '' : 'green'}">${dayItems.length}<span class="cal-label">${taskLabel}</span></span>` : ''}
     </button>`);
   }
   const visibleDayItems = selDay ? (byDay[selDay] || []) : [];
@@ -1001,7 +1012,7 @@ function renderMyTasks(movedId) {
       <div class="seg" role="group" aria-label="Layout">
         ${[['board', 'Board'], ['list', 'List'], ['calendar', 'Calendar']].map(([k, lbl]) => h`<button type="button" data-act="mineview" data-v="${k}" aria-pressed="${viewMode === k}">${lbl}</button>`)}
       </div>
-      <div class="tools" style="margin:0;flex:1;max-width:340px">
+      <div class="tools mine-search">
         <input type="search" id="mine-search" placeholder="Filter my tasks…" value="${f.search || ''}" aria-label="Filter my tasks">
       </div>
     </div>
@@ -1759,7 +1770,7 @@ function paintDashboard() {
         <h2>14-day workload forecast</h2>
         <p class="sub">Open deadlines across the next two weeks for this selection.</p>
         <div class="heat-strip">${up.map(day => h`<div class="heat-cell ${day.isToday ? 'today' : ''} ${day.open >= 5 ? 'busy' : ''}">
-          <div>${day.weekday} ${day.dayNum}</div>
+          <div><span>${day.weekday}</span> ${day.dayNum}</div>
           <b class="num">${day.open}</b>
         </div>`)}</div>
       </section>
@@ -1799,7 +1810,7 @@ function paintDashboard() {
       ${kpi('Overdue', 'Overdue', late, late ? 'Needs follow-up' : 'Nothing overdue', late ? 'red' : '')}
     </div>
     <div class="twocol">
-      <section class="box m-0"><h2>When work is due</h2>${barChartH(duePairs)}</section>
+      <section class="box m-0"><div class="row"><h2>When work is due</h2></div>${barChartH(duePairs)}</section>
       <section class="box m-0">
         <div class="row"><h2>Open workload</h2><select id="dash-grp" aria-label="Group workload by">${['Person', 'Area', 'Role'].map(g => h`<option value="${g}" ${S.dashGroup === g ? 'selected' : ''}>${g}</option>`)}</select></div>
         ${barChartH(grpMap[S.dashGroup] || [])}
